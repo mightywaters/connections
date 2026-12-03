@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connected</title>
+<meta name="description" content="Make a map of how everything connects.">
+<meta name="theme-color" content="#050B16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Connected">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#050B16;--panel:#0A1A33;--panel2:#13284D;--line:#2B4A8A;--ink:#EAF0FF;--muted:#8FA3D9;--gold:#FFC145;--blue:#6F8CFF;--mint:#6FE3C8}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Public Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-size:1rem;line-height:1.55;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+#main{max-width:1200px;margin:0 auto;padding:calc(10px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom))}
+a{color:var(--ink)}
+h1,h2{margin:0}
+.muted{color:var(--muted);max-width:60ch}
+.top{display:flex;justify-content:space-between;align-items:center;min-height:56px;margin-bottom:8px}
+.brand{display:flex;align-items:center;gap:10px;font:700 1.05rem "Space Mono",ui-monospace,monospace;letter-spacing:.02em}
+.mark{width:14px;height:14px;background:var(--gold);box-shadow:16px -10px 0 -4px var(--blue),-12px 10px 0 -5px var(--mint)}
+.back{font:700 1rem "Space Mono",monospace;text-decoration:none;min-height:48px;display:inline-flex;align-items:center;padding-right:12px}
+.hero{padding:18px 0 24px}
+.page-h{padding:6px 0 18px}
+.btn{min-height:48px;padding:10px 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 1rem "Public Sans",sans-serif;cursor:pointer}
+.btn:hover{background:var(--panel2)}
+.btn.sm{min-height:44px;padding:8px 14px;font-size:.92rem}
+.btn.gold{background:var(--gold);color:#0A1A33;border-color:var(--gold)}
+.btn.danger{border-color:#FF7A7A;color:#FFB3B3}
+.btn:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.tools{margin-top:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font:500 .92rem "Public Sans",sans-serif;cursor:pointer}
+.chip.lit{background:var(--gold);color:#0A1A33;border-color:var(--gold)}
+.fl{display:block;font:400 .82rem "Space Mono",monospace;color:var(--muted);margin-bottom:12px}
+.fl input,.fl textarea{display:block;width:100%;margin-top:6px;padding:12px;border-radius:10px;border:1px solid var(--line);background:#06101F;color:var(--ink);font:500 1rem "Public Sans",sans-serif;resize:vertical}
+/* map list */
+.maplist{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+@media(min-width:700px){.maplist{grid-template-columns:1fr 1fr}}
+.mapcard{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;align-items:baseline;padding:18px;border-radius:16px;border:1px solid var(--line);background:var(--panel);text-decoration:none;min-height:84px}
+.mapcard:hover{border-color:var(--gold)}
+.mapcard .lm-num{grid-row:span 2;font:700 1.4rem "Space Mono",monospace;color:var(--gold);opacity:1}
+.mc-t{font-weight:700;font-size:1.15rem}
+/* network map: same graphics as Onward's "Everything is connected" */
+.lm-title{font-size:clamp(2rem,9vw,3.6rem);letter-spacing:-.04em;line-height:.95;font-weight:800;margin-bottom:10px}
+.lm-grid{display:grid;gap:18px}
+@media(min-width:900px){.lm-grid{grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);align-items:start}.lm-side{position:sticky;top:16px}}
+.lm-map{background:#050B16;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.lm-svg{display:block;width:100%;height:auto}
+.lm-ray{stroke:#4F7DFF;stroke-width:1}.lm-ray-s{stroke:#6FE3C8;stroke-width:1.3}
+.lm-dot{fill:#6F8CFF}
+.lm-tile{fill:#F4EEE2;stroke:#050B16;stroke-width:2}
+.lm-edge{stroke:#7FA2FF;stroke-width:1.6}.lm-edge.lit{stroke:#FFC145;stroke-width:3}
+.lm-spoke{stroke:#4F7DFF;stroke-width:1;stroke-dasharray:3 6}
+.lm-hub{cursor:pointer}.lm-hub rect{fill:#6F8CFF;transition:fill .2s;transform-box:fill-box;transform-origin:center;transform:scale(1.4)}
+.lm-hub.on rect{fill:#FFC145}.lm-hub:hover rect{fill:#9DB2FF}
+.lm-label{font-family:"Space Mono",ui-monospace,monospace;font-size:40px;font-weight:700;fill:#EAF0FF;cursor:pointer;paint-order:stroke;stroke:#050B16;stroke-width:6px}
+.lm-n{font-size:24px;font-weight:400;fill:#8FA3D9}
+.lm-you{fill:none;stroke:#7FA2FF;stroke-width:2.5}.lm-you-t{font-family:"Space Mono",monospace;font-size:20px;fill:#9DB2FF}
+.lm-reveal{animation:lmIn 1.6s ease-out both}.lm-reveal.done{animation:none}
+@keyframes lmIn{from{opacity:0;transform:scale(.96);transform-origin:center}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.lm-reveal{animation:none}}
+.lm-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px;color:var(--ink)}
+.lm-card.on{border-color:var(--gold)}
+.lm-card h2{margin:2px 0 8px}
+.lm-card p{margin:0 0 8px}
+.lm-mono{font-family:"Space Mono",ui-monospace,monospace;font-size:.82rem;color:var(--muted);margin:0 0 6px}
+.lm-sub{margin-top:10px}
+.lm-chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);font-size:.88rem}
+.lm-index{list-style:none;margin:0;padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.lm-index button{width:100%;min-height:48px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border:0;border-radius:10px;background:transparent;color:var(--ink);font:400 .9rem "Space Mono",ui-monospace,monospace;text-align:left;cursor:pointer}
+.lm-index button:hover{background:var(--panel2)}.lm-index button[aria-pressed="true"]{background:var(--gold);color:#0A1A33}
+.lm-num{opacity:.6;font-size:.78rem}
+/* dialogs */
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
+.dlg-box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;max-width:420px;width:100%}
+.dlg-box p{margin:0 0 6px}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
