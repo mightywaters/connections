@@ -1,7 +1,7 @@
 {
   "name": "Connected",
   "short_name": "Connected",
-  "description": "Make a map of how everything connects.",
+  "description": "The first year in a wheelchair, as a map of how everything connects.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
