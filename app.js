@@ -1,6 +1,6 @@
 /* Connected — the first year in a wheelchair, as a network map.
    Home is the map. Tap an area to light its connections, zoom in to see its labeled parts,
-   and build your own maps under My maps. Everything stays on the device. */
+   and build your own under My ecosystem. Everything stays on the device. */
 (() => {
 'use strict';
 const main = document.getElementById('main');
@@ -29,8 +29,18 @@ const getMap = id => id === SAMPLE.id ? SAMPLE : mine.find(m => m.id === id);
 let cur = null;          // current map
 let sel = null;          // selected area id
 let focus = null;        // { path: [itemIndex...], item: index|null } when zoomed into sel
-let editing = false, zoom = 1, revealed = false;
+let editing = false, revealed = false;
+let view = { s: 1, x: 0, y: 0 }, gest = null, lastTap = 0, dragged = false;
 const posCache = {};
+const FL = window.CN_FLOW || { actions: {}, later: [], themes: [], warnings: [], deadlines: [] };
+const LATER = new Set(FL.later);
+const THEME_OF = {}; FL.themes.forEach(([n, c, ids]) => ids.forEach(id => { THEME_OF[id] = { n, c }; }));
+const store = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+let profile = store('cn-profile-v1', null), plan = store('cn-plan-v1', []), prefs = store('cn-prefs-v1', { later: false, theme: false });
+let card = store('cn-card-v1', {}), dates = store('cn-dates-v1', {});
+const isLater = (aid, t) => !prefs.later && LATER.has(aid + '::' + t);
+const vis = h => h.s.map((it, i) => ({ it, i })).filter(o => !isLater(h.id, o.it.t));
 
 const near = (m, id) => m.links.filter(l => l[0] === id || l[1] === id).map(l => ({ id: l[0] === id ? l[1] : l[0], why: l[2] }));
 const byId = m => Object.fromEntries(m.areas.map(a => [a.id, a]));
@@ -45,7 +55,7 @@ function layout(m) {
   const n = m.areas.length, { W, H } = dims(n);
   const P = m.areas.map((a, i) => { const t = i / Math.max(1, n) * 6.283; return { x: W / 2 + Math.cos(t) * W * .33, y: H / 2 + Math.sin(t) * H * .34, vx: 0, vy: 0 }; });
   const idx = Object.fromEntries(m.areas.map((a, i) => [a.id, i]));
-  const rep = 150000 * Math.max(1, n / 13), rest = 280 * Math.sqrt(Math.max(1, n / 13));
+  const rep = 150000 * Math.max(1, n / 13), rest = 280 * Math.sqrt(Math.max(1, n / 13)), ks = .02 * Math.min(1, 1.6 * n / Math.max(1, m.links.length));
   for (let it = 0; it < 600; it++) {
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
       const dx = P[j].x - P[i].x, dy = P[j].y - P[i].y, d2 = dx * dx + dy * dy + 1, f = rep / d2, d = Math.sqrt(d2);
@@ -53,35 +63,34 @@ function layout(m) {
     }
     for (const [a, b] of m.links) {
       const p = P[idx[a]], q = P[idx[b]]; if (!p || !q) continue;
-      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, f = (d - rest) * .02;
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, f = (d - rest) * ks;
       p.vx += f * dx / d; p.vy += f * dy / d; q.vx -= f * dx / d; q.vy -= f * dy / d;
     }
     for (const p of P) {
-      p.vx += (W / 2 - p.x) * .004; p.vy += (H / 2 - p.y) * .004;
+      p.vx += (W / 2 - p.x) * .002; p.vy += (H / 2 - p.y) * .002;
       p.x += p.vx * .5; p.y += p.vy * .5; p.vx *= .6; p.vy *= .6;
-      p.x = Math.max(120, Math.min(W - 120, p.x)); p.y = Math.max(110, Math.min(H - 110, p.y));
+      p.x = Math.max(190, Math.min(W - 190, p.x)); p.y = Math.max(130, Math.min(H - 130, p.y));
     }
   }
   return (posCache[key] = P);
 }
-function svgMap(m, s, thumb) {
+function svgMap(m, s, thumb, co) {
+  co = co || (prefs.theme && m === SAMPLE ? { hub: id => (THEME_OF[id] || {}).c, tile: id => (THEME_OF[id] || {}).c } : {});
   const P = layout(m), { W, H } = dims(m.areas.length);
   let rs = 29; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
   const idx = Object.fromEntries(m.areas.map((a, i) => [a.id, i]));
   const hot = s ? new Set([s, ...near(m, s).map(n => n.id)]) : null;
-  let bursts = '', tiles = '', hubs = '', edges = '', labels = ''; const placed = [];
+  let bursts = '', tiles = '', tlabels = '', hubs = '', edges = '', labels = ''; const placed = [];
   m.areas.forEach((h, i) => {
     const p = P[i], dim = hot && !hot.has(h.id) ? .18 : 1, on = s === h.id;
     const away = Math.atan2(p.y - H / 2, p.x - W / 2);
-    for (let k = 0, nd = 16 + h.s.length * 2; k < nd; k++) {
-      const a = away + (rnd() - .5) * 5.2, r = 50 + rnd() * 130, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
-      bursts += `<line x1="${p.x.toFixed(0)}" y1="${p.y.toFixed(0)}" x2="${x.toFixed(0)}" y2="${y.toFixed(0)}" class="lm-ray" style="opacity:${(on ? .7 : .32) * dim}"/><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(1.8 + rnd() * 2).toFixed(1)}" class="lm-dot" style="opacity:${.9 * dim}"/>`;
-    }
-    h.s.forEach((it, k) => {
-      const a = away + (k - (h.s.length - 1) / 2) * Math.min(.62, 5 / Math.max(1, h.s.length)) + (rnd() - .5) * .2, r = 95 + rnd() * 60, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r, sz = 13 + rnd() * 8;
-      tiles += `<line x1="${p.x.toFixed(0)}" y1="${p.y.toFixed(0)}" x2="${x.toFixed(0)}" y2="${y.toFixed(0)}" class="lm-ray lm-ray-s" style="opacity:${(on ? .9 : .45) * dim}"/><rect x="${(x - sz / 2).toFixed(0)}" y="${(y - sz * .38).toFixed(0)}" width="${sz.toFixed(0)}" height="${(sz * .76).toFixed(0)}" class="lm-tile" style="opacity:${dim}"/>`;
+    const vs = vis(h), tf = co.tile ? co.tile(h.id) : null, top = co.tileOp ? co.tileOp(h.id) : 1;
+    vs.forEach(({ it }, k) => {
+      const a = away + (k - (vs.length - 1) / 2) * Math.min(.62, 5 / Math.max(1, vs.length)) + (rnd() - .5) * .2, r = 95 + rnd() * 60, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r, sz = 13 + rnd() * 8;
+      tiles += `<line x1="${p.x.toFixed(0)}" y1="${p.y.toFixed(0)}" x2="${x.toFixed(0)}" y2="${y.toFixed(0)}" class="lm-ray lm-ray-s" style="opacity:${(on ? .9 : .45) * dim}"/><rect x="${(x - sz / 2).toFixed(0)}" y="${(y - sz * .38).toFixed(0)}" width="${sz.toFixed(0)}" height="${(sz * .76).toFixed(0)}" class="lm-tile" style="opacity:${dim * top}${tf ? ';fill:' + tf : ''}"/>`;
+      if (!thumb) tlabels += `<text x="${(x + sz / 2 + 4).toFixed(0)}" y="${(y + 3).toFixed(0)}" class="lm-tl" style="opacity:${dim}">${esc(it.t)}</text>`;
     });
-    hubs += `<g class="lm-hub${on ? ' on' : ''}" data-hub="${h.id}" style="opacity:${dim}"><rect x="${p.x - 11}" y="${p.y - 11}" width="22" height="22"/><circle cx="${p.x}" cy="${p.y}" r="46" fill="transparent"/></g>`;
+    hubs += `<g class="lm-hub${on ? ' on' : ''}" data-hub="${h.id}" style="opacity:${dim}"><rect x="${p.x - 11}" y="${p.y - 11}" width="22" height="22"${co.hub && co.hub(h.id) ? ` style="fill:${co.hub(h.id)}"` : ''}/><circle cx="${p.x}" cy="${p.y}" r="46" fill="transparent"/></g>`;
     if (thumb) return;
     const lw = h.t.length * 24.5 + 40, opts = [[1, -1], [-1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [1, -2], [-1, -2], [1, 2], [-1, 2]];
     let best = null;
@@ -94,7 +103,7 @@ function svgMap(m, s, thumb) {
       if (score < .1) break;
     }
     placed.push(best.box);
-    labels += `<text x="${best.sx > 0 ? p.x + 26 : best.sx < 0 ? p.x - 26 : p.x}" y="${({ '-1': p.y - 20, '1': p.y + 50, '-2': p.y - 66, '2': p.y + 96 })[best.sy]}" text-anchor="${best.sx > 0 ? 'start' : best.sx < 0 ? 'end' : 'middle'}" class="lm-label${on ? ' on' : ''}" style="opacity:${dim}" data-hub="${h.id}">${esc(h.t)}<tspan class="lm-n" dx="8" dy="-10">${h.s.length}</tspan></text>`;
+    labels += `<text x="${best.sx > 0 ? p.x + 26 : best.sx < 0 ? p.x - 26 : p.x}" y="${({ '-1': p.y - 20, '1': p.y + 50, '-2': p.y - 66, '2': p.y + 96 })[best.sy]}" text-anchor="${best.sx > 0 ? 'start' : best.sx < 0 ? 'end' : 'middle'}" class="lm-label${on ? ' on' : ''}" style="opacity:${dim}" data-hub="${h.id}">${esc(h.t)}<tspan class="lm-n" dx="8" dy="-10">${vs.length}</tspan></text>`;
   });
   for (const [a, b] of m.links) {
     const p = P[idx[a]], q = P[idx[b]]; if (!p || !q) continue;
@@ -105,7 +114,7 @@ function svgMap(m, s, thumb) {
   const you = ct ? `<circle cx="${cx}" cy="${cy}" r="${cr}" class="lm-you"/><text x="${cx}" y="${cy + 6}" text-anchor="middle" class="lm-you-t">${esc(ct)}</text>` : '';
   const spokes = ct ? m.areas.map((h, i) => `<line x1="${cx}" y1="${cy}" x2="${P[i].x.toFixed(0)}" y2="${P[i].y.toFixed(0)}" class="lm-spoke" style="opacity:${hot ? (hot.has(h.id) ? .5 : .05) : .22}"/>`).join('') : '';
   return `<svg class="lm-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.title)}: a map of ${m.areas.length} connected areas. Use the numbered list to explore each one.">
-    <g class="lm-reveal${revealed || thumb ? ' done' : ''}">${spokes}${edges}${bursts}${tiles}</g>${you}${hubs}${labels}</svg>`;
+    <g class="lm-reveal${revealed || thumb ? ' done' : ''}">${spokes}${edges}${bursts}${tiles}</g>${you}<g class="lm-tls">${tlabels}</g>${hubs}${labels}</svg>`;
 }
 
 /* ---------- zoomed-in drawing: labeled tiles fan out from one hub ---------- */
@@ -116,15 +125,11 @@ function wrap(t, n) {
 }
 function svgFocus(center, items, on) {
   const W = 780, cx = W / 2, n = items.length, half = Math.ceil(n / 2);
-  const cols = [items.slice(0, half).map((it, k) => ({ it, i: k })), items.slice(half).map((it, k) => ({ it, i: half + k }))];
+  const cols = [items.slice(0, half), items.slice(half)];
   const hOf = c => c.reduce((s, o) => s + wrap(o.it.t, 14).length * 28 + 30, 0);
   const H = Math.max(760, Math.max(hOf(cols[0]), hOf(cols[1])) + 160), cy = H / 2;
   let rs = 7; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
   let deco = '', lines = '', tiles = '', labels = '';
-  for (let k = 0; k < 70; k++) {
-    const a = rnd() * 6.283, r = 60 + rnd() * 420, x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r * 1.1;
-    deco += `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(0)}" y2="${y.toFixed(0)}" class="lm-ray" style="opacity:.22"/><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(2 + rnd() * 2).toFixed(1)}" class="lm-dot" style="opacity:.7"/>`;
-  }
   cols.forEach((col, ci) => {
     const side = ci ? 1 : -1, tot = hOf(col); let y = cy - tot / 2;
     col.forEach(({ it, i }, k) => {
@@ -143,24 +148,27 @@ function svgFocus(center, items, on) {
 
 /* ---------- shared pieces ---------- */
 const brand = `<a href="#/" class="brand"><img src="icon.svg" alt="" width="30" height="30">Connected</a>`;
+const TABS = [['today', '#/', 'Today', '<path d="M3 11l9-7 9 7v9H3z"/>'], ['map', '#/map', 'Map', '<rect x="3" y="3" width="6" height="6"/><rect x="15" y="15" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><path d="M9 6h6M18 9v6M8 8l8 8"/>'],
+  ['plan', '#/plan', 'My plan', '<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'], ['safety', '#/safety', 'Safety', '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v5M12 16v.5"/>']];
 function tabs(which) {
-  nav.innerHTML = `<a href="#/" ${which === 'map' ? 'aria-current="page"' : ''}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6"/><rect x="15" y="15" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><path d="M9 6h6M18 9v6M8 8l8 8"/></svg>Explore</a>
-  <a href="#/maps" ${which === 'maps' ? 'aria-current="page"' : ''}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>My maps</a>`;
+  nav.innerHTML = TABS.map(([k, h, t, ic]) => `<a href="${h}" ${which === k ? 'aria-current="page"' : ''}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${ic}</svg>${t}</a>`).join('');
 }
+const searchBtn = `<a href="#/search" class="iconbtn" aria-label="Search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></a>`;
 function focusTarget() {
   // returns { name, items, crumbs } for the current zoom level
   const area = byId(cur)[sel]; let items = area.s, name = area.t; const crumbs = [area.t];
-  for (const i of focus.path) { const it = items[i]; if (!it || !it.s) break; name = it.t; items = it.s; crumbs.push(it.t); }
-  return { name, items, crumbs };
+  let list = vis(area);
+  for (const i of focus.path) { const it = items[i]; if (!it || !it.s) break; name = it.t; items = it.s; crumbs.push(it.t); list = items.map((x, k) => ({ it: x, i: k })); }
+  return { name, items, crumbs, vis: list };
 }
 
 /* ---------- map screen (home and custom maps) ---------- */
 function viewMap() {
   const m = cur, own = m !== SAMPLE;
   if (sel && !m.areas.some(a => a.id === sel)) { sel = null; focus = null; }
-  tabs(own ? 'maps' : 'map');
-  main.innerHTML = `<header class="top">${own ? `<a href="#/maps" class="back">‹ My maps</a>` : brand}
-    ${own ? `<button class="btn sm${editing ? ' pink' : ''}" id="editToggle" aria-pressed="${editing}">${editing ? 'Done' : 'Edit'}</button>` : `<a href="#/maps" class="toplink">My maps ›</a>`}</header>
+  tabs('map');
+  main.innerHTML = `<header class="top">${own ? `<a href="#/maps" class="back">‹ My ecosystem</a>` : brand}
+    ${own ? `<button class="btn sm${editing ? ' pink' : ''}" id="editToggle" aria-pressed="${editing}">${editing ? 'Done' : 'Edit'}</button>` : `<span class="toprow"><a href="#/maps" class="toplink">My ecosystem ›</a>${searchBtn}</span>`}</header>
   <div class="lm-wrap"><div class="page-h" id="head">${head(m)}</div>
   <div class="lm-grid">
     <div class="lm-main">
@@ -169,17 +177,19 @@ function viewMap() {
     </div>
     <aside class="lm-side" id="lmSide"></aside>
   </div>
-  ${own ? '' : `<a href="#/maps" class="btn pink block build">Build your own map</a>`}</div>`;
+  </div>`;
   if (own) document.getElementById('editToggle').onclick = () => { editing = !editing; focus = null; viewMap(); };
   if (editing) wireHead(m);
   paint();
   setTimeout(() => { revealed = true; }, 1700);
 }
 function head(m) {
-  if (editing) return `<label class="fl">Map name<input id="fTitle" value="${esc(m.title)}"></label>
+  if (editing) return `<label class="fl">Ecosystem name<input id="fTitle" value="${esc(m.title)}"></label>
     <label class="fl">Short description<textarea id="fIntro" rows="2">${esc(m.intro)}</textarea></label>
     <label class="fl">Center label (leave blank for none)<input id="fCenter" value="${esc(m.center)}" maxlength="14"></label>`;
-  return `<h1 class="lm-title">${esc(m.title)}</h1><p class="muted">${m.areas.length} areas, ${m.links.length} connections. ${focus ? 'Tap a label to open it.' : 'Tap any area to see what is inside and why it connects.'}</p>`;
+  const tg = m === SAMPLE ? `<div class="toggles"><button class="tgl" data-pref="theme" aria-pressed="${!!prefs.theme}">Color by theme</button><button class="tgl" data-pref="later" aria-pressed="${!!prefs.later}">Show later items</button></div>
+    ${prefs.theme ? `<div class="legend">${FL.themes.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : ''}` : '';
+  return `<h1 class="lm-title">${esc(m.title)}</h1><p class="muted">${m.areas.length} areas, ${m.links.length} connections. ${focus ? 'Tap a label to open it.' : 'Tap any area to see what is inside and what it affects.'}</p>${tg}`;
 }
 function wireHead(m) {
   const $ = id => document.getElementById(id);
@@ -194,11 +204,13 @@ function paint() {
   if (focus && sel) {
     const f = focusTarget();
     box.innerHTML = `<div class="crumbs"><button class="linkbtn" data-crumb="-1">Map</button>${f.crumbs.map((c, i) => ` › <button class="linkbtn" data-crumb="${i}">${esc(c)}</button>`).join('')}</div>
-      <div class="lm-canvas">${svgFocus(f.name, f.items, focus.item)}</div>
+      <div class="lm-canvas">${svgFocus(f.name, f.vis, focus.item)}</div>
       <button class="mapbtn wide" id="zoomOut" aria-label="Zoom out to the whole map"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/></svg>Whole map</button>`;
   } else {
-    box.innerHTML = `<div class="lm-canvas" id="lmCanvas" style="--z:${zoom}"><div class="lm-zoom">${svgMap(m, sel)}</div></div>
-      <div class="mapbtns"><button class="mapbtn" id="zIn" aria-label="Zoom in">+</button><button class="mapbtn" id="zOut" aria-label="Zoom out">−</button></div>`;
+    const { W, H } = dims(m.areas.length);
+    box.innerHTML = `<div class="lm-canvas" id="lmCanvas" style="aspect-ratio:${W}/${H}"><div class="lm-pan" id="lmPan">${svgMap(m, sel)}</div></div>
+      <div class="mapbtns"><button class="mapbtn" id="zIn" aria-label="Zoom in">+</button><button class="mapbtn" id="zOut" aria-label="Zoom out">−</button><button class="mapbtn fit" id="zFit" aria-label="Fit the whole map">Fit</button></div>
+      <span class="zhint" id="zHint">Pinch, double-tap or + to zoom</span>`;
   }
   document.getElementById('lmChips').innerHTML = m.areas.map((h, i) => `<button role="listitem" class="chip${sel === h.id ? ' lit' : ''}" data-pick="${h.id}" aria-pressed="${sel === h.id}">${pad(i + 1)} ${esc(h.t)}</button>`).join('') + (editing ? `<button class="chip add" id="addArea">+ Add area</button>` : '');
   document.getElementById('lmSide').innerHTML = side();
@@ -208,8 +220,8 @@ function lightMap() {
   clearTimeout(lightMap.t);
   lightMap.t = setTimeout(() => {
     if (focus) return;
-    const z = document.querySelector('.lm-zoom'); if (z) z.innerHTML = svgMap(cur, sel);
-    document.querySelectorAll('.lm-svg [data-hub]').forEach(g => g.onclick = () => pick(g.dataset.hub));
+    const z = document.getElementById('lmPan'); if (z) z.innerHTML = svgMap(cur, sel);
+    document.querySelectorAll('.lm-svg [data-hub]').forEach(g => g.onclick = () => { if (!dragged) pick(g.dataset.hub); });
     document.getElementById('lmChips').querySelectorAll('[data-pick]').forEach((b, i) => { const a = cur.areas[i]; if (a) b.textContent = pad(i + 1) + ' ' + a.t; });
   }, 250);
 }
@@ -226,33 +238,40 @@ function side() {
   if (editing) return editCard(m, h, n, i);
   if (focus) return itemCard();
   let inside;
-  if (h.id === 'injury' && m.areas.indexOf(h) >= 0 && h.s.some(it => INJ[it.t])) {
-    const groups = {}; h.s.forEach((it, k) => { const g = (INJ[it.t] || {}).g || 'Other'; (groups[g] = groups[g] || []).push(k); });
+  const vs = vis(h);
+  if (h.id === 'injury' && h.s.some(it => INJ[it.t])) {
+    const groups = {}; vs.forEach(({ it, i: k }) => { const g = (INJ[it.t] || {}).g || 'Other'; (groups[g] = groups[g] || []).push(k); });
     inside = Object.entries(groups).map(([g, ks]) => `<details class="grp"><summary>${esc(g)}<span class="mono">${ks.length}</span></summary>
       <div class="list">${ks.map(k => `<button class="row" data-open="${k}">${esc(h.s[k].t)}<span aria-hidden="true">›</span></button>`).join('')}</div></details>`).join('');
   } else {
-    inside = `<div class="list">${h.s.map((it, k) => `<button class="row" data-open="${k}">${esc(it.t)}${it.s && it.s.length ? `<span class="more">+${it.s.length}</span>` : '<span aria-hidden="true">›</span>'}</button>`).join('')}</div>`;
+    inside = `<div class="list">${vs.map(({ it, i: k }) => `<button class="row" data-open="${k}">${esc(it.t)}${it.s && it.s.length ? `<span class="more">+${it.s.length}</span>` : FL.actions[h.id + '::' + it.t] ? '<span class="step">Step</span>' : '<span aria-hidden="true">›</span>'}</button>`).join('')}</div>`;
   }
   return `<div class="card on"><div class="row-h"><h2>${esc(h.t)}</h2><span class="mono">${pad(i + 1)} / ${pad(m.areas.length)}</span></div>
     ${h.x ? `<p>${esc(h.x)}</p>` : ''}
-    ${h.s.length ? `<button class="btn pink block" id="zoomIn">Zoom in: ${h.s.length} inside</button>` : ''}
-    ${h.s.length ? `<p class="mono lab">What's inside</p>${inside}` : ''}
-    ${n.length ? `<p class="mono lab">Why it connects</p><div class="list">${n.map(x => `<button class="why" data-pick="${x.id}"><b>${esc(B[x.id].t)}</b>${x.why ? `<span>${esc(x.why)}</span>` : ''}</button>`).join('')}</div>` : ''}
+    ${vs.length ? `<button class="btn pink block" id="zoomIn">Zoom in: ${vs.length} inside</button>` : ''}
+    ${vs.length ? `<p class="mono lab">What's inside</p>${inside}` : ''}
+    ${n.length ? `<p class="mono lab">If ${esc(h.t)} is hard, watch these</p><div class="list">${n.map(x => `<button class="why" data-pick="${x.id}"><b>${esc(B[x.id].t)}</b>${x.why ? `<span>${esc(x.why)}</span>` : ''}</button>`).join('')}</div>` : ''}
     <div class="row2"><button class="btn" data-step="-1">‹ Prev</button><button class="btn" data-step="1">Next ›</button></div></div>`;
 }
 function itemCard() {
   const f = focusTarget();
-  if (focus.item == null) return `<div class="card on"><div class="row-h"><h2>${esc(f.name)}</h2><span class="mono">${f.items.length} inside</span></div>
+  if (focus.item == null) return `<div class="card on"><div class="row-h"><h2>${esc(f.name)}</h2><span class="mono">${f.vis.length} inside</span></div>
     <p>Tap a label on the map, or pick one here. Items marked <b class="pk">+</b> open into more.</p>
-    <div class="list">${f.items.map((it, k) => `<button class="row" data-item="${k}">${esc(it.t)}${it.s && it.s.length ? `<span class="more">+${it.s.length}</span>` : '<span aria-hidden="true">›</span>'}</button>`).join('')}</div>
+    <div class="list">${f.vis.map(({ it, i: k }) => `<button class="row" data-item="${k}">${esc(it.t)}${it.s && it.s.length ? `<span class="more">+${it.s.length}</span>` : '<span aria-hidden="true">›</span>'}</button>`).join('')}</div>
     ${focus.path.length ? `<button class="btn block" data-up>‹ Back to ${esc(f.crumbs[f.crumbs.length - 2])}</button>` : ''}</div>`;
   const it = f.items[focus.item], inj = INJ[it.t];
   const body = inj ? `<h3>What it is</h3><p>${esc(inj.what)}</p><h3>How it differs</h3><p>${esc(inj.differs)}</p><h3>What to expect in the first year</h3><p>${esc(inj.expect)}</p>
       <p class="note">General information only. Every injury is different, so ask your rehab doctor what your exam means for you.</p>`
     : (it.x ? `<p>${esc(it.x)}</p>` : '');
-  const others = f.items.map((o, k) => k).filter(k => k !== focus.item);
-  return `<div class="card on"><div class="row-h"><h2 class="pk">${esc(it.t)}</h2><span class="mono">${focus.item + 1} / ${f.items.length}</span></div>
-    ${inj ? `<p class="mono">${esc(inj.g)}</p>` : ''}${body}
+  const others = f.vis.map(o => o.i).filter(k => k !== focus.item), pos = f.vis.findIndex(o => o.i === focus.item);
+  const key = [sel, ...f.crumbs.slice(1), it.t].join('::'), act = cur === SAMPLE || cur.areas === SAMPLE.areas ? FL.actions[key] : FL.actions[key];
+  const inPlan = plan.find(p => p.k === key);
+  const steps = act ? `<div class="steps"><div class="st"><p class="sl">DO THIS</p><p>${esc(act.do)}</p></div><div class="st when"><p class="sl">WHEN</p><p>${esc(WHEN[act.when] || '')}</p></div><div class="st who"><p class="sl">WHO TO CALL</p><p>${esc(act.who)}</p></div></div>` : '';
+  const planBtns = inPlan ? `<div class="row2"><button class="btn${inPlan.done ? '' : ' pink'}" data-done="${esc(key)}">${inPlan.done ? '✓ Done' : 'Mark done'}</button><button class="btn" data-unplan="${esc(key)}">Remove from plan</button></div>`
+    : `<button class="btn pink block" data-plan="${esc(key)}">Add to my plan</button>`;
+  return `<div class="card on"><div class="row-h"><h2 class="pk">${esc(it.t)}</h2><span class="mono">${pos + 1} / ${f.vis.length}</span></div>
+    ${inj ? `<p class="mono">${esc(inj.g)}</p>` : ''}${body}${steps}${planBtns}
+    <a class="btn block" href="https://mightywaters.github.io/onward/" target="_blank" rel="noopener">Find help in Onward ↗</a>
     ${it.s && it.s.length ? `<button class="btn pink block" data-down="${focus.item}">Open ${it.s.length} inside</button>` : ''}
     <p class="mono lab">Also in ${esc(f.name)}</p><div class="chips">${others.slice(0, 8).map(k => `<button class="chip" data-item="${k}">${esc(f.items[k].t)}</button>`).join('')}</div>
     <div class="row2"><button class="btn" data-istep="-1">‹ Prev</button><button class="btn" data-istep="1">Next ›</button></div>
@@ -274,7 +293,6 @@ function pick(id) {
   if (editing || !focus) { sel = sel === id && !editing ? null : id; }
   else sel = id;
   focus = null; revealed = true; paint();
-  if (sel && innerWidth < 900) document.getElementById('lmSide').scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 function setFocus(f, scroll) {
   focus = f; revealed = true; paint();
@@ -285,21 +303,22 @@ function setFocus(f, scroll) {
 function wire() {
   const m = cur, $ = id => document.getElementById(id), q = s => main.querySelectorAll(s);
   q('[data-pick]').forEach(b => b.onclick = () => pick(b.dataset.pick));
-  q('.lm-svg [data-hub]').forEach(g => g.onclick = () => pick(g.dataset.hub));
+  q('.lm-svg [data-hub]').forEach(g => g.onclick = () => { if (!dragged) pick(g.dataset.hub); });
   q('[data-step]').forEach(b => b.onclick = () => { const i = m.areas.findIndex(a => a.id === sel), n = m.areas.length; pick(m.areas[(i + +b.dataset.step + n) % n].id); });
-  if ($('zIn')) {
-    const set = z => { zoom = Math.max(1, Math.min(3, z)); $('lmCanvas').style.setProperty('--z', zoom); };
-    $('zIn').onclick = () => set(zoom + .5); $('zOut').onclick = () => set(zoom - .5);
-  }
+  if ($('lmCanvas')) wireZoom($('lmCanvas'));
   if ($('zoomIn')) $('zoomIn').onclick = () => setFocus({ path: [], item: null }, 'lmMap');
   q('[data-open]').forEach(b => b.onclick = () => setFocus({ path: [], item: +b.dataset.open }, 'lmMap'));
   if ($('zoomOut')) $('zoomOut').onclick = () => setFocus(null, 'lmMap');
   q('[data-crumb]').forEach(b => b.onclick = () => { const c = +b.dataset.crumb; if (c < 0) setFocus(null); else setFocus({ path: focus.path.slice(0, c), item: null }); });
-  q('.lm-svg [data-item], [data-item]').forEach(g => g.onclick = () => { focus.item = +g.dataset.item; paint(); if (innerWidth < 900 && g.closest('.lm-svg')) $('lmSide').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+  q('.lm-svg [data-item], [data-item]').forEach(g => g.onclick = () => { if (dragged) return; focus.item = +g.dataset.item; paint(); });
   q('[data-down]').forEach(b => b.onclick = () => setFocus({ path: [...focus.path, +b.dataset.down], item: null }, 'lmMap'));
   q('[data-up]').forEach(b => b.onclick = () => setFocus({ path: focus.path.slice(0, -1), item: null }, 'lmMap'));
   q('[data-list]').forEach(b => b.onclick = () => { focus.item = null; paint(); });
-  q('[data-istep]').forEach(b => b.onclick = () => { const n = focusTarget().items.length; focus.item = (focus.item + +b.dataset.istep + n) % n; paint(); });
+  q('[data-istep]').forEach(b => b.onclick = () => { const L = focusTarget().vis, n = L.length, p0 = L.findIndex(o => o.i === focus.item); focus.item = L[(p0 + +b.dataset.istep + n) % n].i; paint(); });
+  q('[data-plan]').forEach(b => b.onclick = () => { addToPlan(b.dataset.plan); paint(); toast('Added to your plan'); });
+  q('[data-unplan]').forEach(b => b.onclick = () => { plan = plan.filter(p => p.k !== b.dataset.unplan); put('cn-plan-v1', plan); paint(); });
+  q('[data-done]').forEach(b => b.onclick = () => { toggleDone(b.dataset.done); paint(); });
+  q('[data-pref]').forEach(b => b.onclick = () => { prefs[b.dataset.pref] = !prefs[b.dataset.pref]; put('cn-prefs-v1', prefs); viewMap(); });
   if (editing) wireEdit(m);
 }
 
@@ -327,31 +346,292 @@ function wireEdit(m) {
   });
 }
 
-/* ---------- My maps ---------- */
+/* ---------- pinch, drag and button zoom for the whole map ---------- */
+const MAXZ = 5;
+function applyView(el) {
+  const r = el.getBoundingClientRect(), w = r.width, h = r.height;
+  view.s = Math.max(1, Math.min(MAXZ, view.s));
+  view.x = Math.min(0, Math.max(w - w * view.s, view.x));
+  view.y = Math.min(0, Math.max(h - h * view.s, view.y));
+  const pan = document.getElementById('lmPan'); if (pan) pan.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`;
+  el.classList.toggle('zoomed', view.s > 1.01);
+  el.classList.toggle('z2', view.s >= 3);
+  /* keep words readable: area names grow a little, item words stay about the same size on screen */
+  el.style.setProperty('--hl', (40 * Math.pow(view.s, -.65)).toFixed(2) + 'px');
+  el.style.setProperty('--hs', (6 / view.s).toFixed(2) + 'px');
+  el.style.setProperty('--tl', (34 / view.s).toFixed(2) + 'px');
+  const hint = document.getElementById('zHint'); if (hint) hint.textContent = view.s >= 3 ? `${Math.round(view.s * 100)}% · words shown · drag to move` : view.s > 1.01 ? `${Math.round(view.s * 100)}% · zoom more to see words` : 'Pinch, double-tap or + to zoom';
+}
+function zoomAt(el, f, px, py) {
+  const s2 = Math.max(1, Math.min(MAXZ, view.s * f)), k = s2 / view.s;
+  view.x = px - (px - view.x) * k; view.y = py - (py - view.y) * k; view.s = s2; applyView(el);
+}
+function wireZoom(el) {
+  applyView(el);
+  const rel = (cx, cy) => { const r = el.getBoundingClientRect(); return [cx - r.left, cy - r.top]; };
+  const mid = t => rel((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const btn = f => () => { const r = el.getBoundingClientRect(); zoomAt(el, f, r.width / 2, r.height / 2); };
+  document.getElementById('zIn').onclick = btn(1.6);
+  document.getElementById('zOut').onclick = btn(1 / 1.6);
+  document.getElementById('zFit').onclick = () => { view = { s: 1, x: 0, y: 0 }; applyView(el); };
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { e.preventDefault(); const [mx, my] = mid(e.touches); gest = { pinch: true, d: dist(e.touches), mx, my, s: view.s, x: view.x, y: view.y }; dragged = true; }
+    else if (e.touches.length === 1) { const t = e.touches[0]; gest = { pinch: false, cx: t.clientX, cy: t.clientY, x: view.x, y: view.y, moved: false }; dragged = false; }
+  }, { passive: false });
+  el.addEventListener('touchmove', e => {
+    if (!gest) return;
+    if (gest.pinch && e.touches.length === 2) {
+      e.preventDefault();
+      const s2 = Math.max(1, Math.min(MAXZ, gest.s * dist(e.touches) / gest.d)), [mx, my] = mid(e.touches);
+      const ax = (gest.mx - gest.x) / gest.s, ay = (gest.my - gest.y) / gest.s;
+      view.s = s2; view.x = mx - ax * s2; view.y = my - ay * s2; applyView(el);
+    } else if (!gest.pinch && view.s > 1.01 && e.touches.length === 1) {
+      e.preventDefault();
+      const t = e.touches[0], dx = t.clientX - gest.cx, dy = t.clientY - gest.cy;
+      if (Math.abs(dx) + Math.abs(dy) > 8) { gest.moved = true; dragged = true; }
+      view.x = gest.x + dx; view.y = gest.y + dy; applyView(el);
+    } else if (!gest.pinch) {
+      const t = e.touches[0]; if (Math.abs(t.clientX - gest.cx) + Math.abs(t.clientY - gest.cy) > 8) { gest.moved = true; dragged = true; }
+    }
+  }, { passive: false });
+  el.addEventListener('touchend', e => {
+    if (gest && !gest.pinch && !gest.moved && e.changedTouches.length === 1) {
+      const now = Date.now(), t = e.changedTouches[0];
+      if (now - lastTap < 320) { e.preventDefault(); const [x, y] = rel(t.clientX, t.clientY); if (view.s >= MAXZ - .01) { view = { s: 1, x: 0, y: 0 }; applyView(el); } else zoomAt(el, 2, x, y); lastTap = 0; }
+      else lastTap = now;
+    }
+    if (e.touches.length === 0) { gest = null; setTimeout(() => { dragged = false; }, 60); }
+  }, { passive: false });
+  el.addEventListener('gesturestart', e => e.preventDefault());
+  /* mouse and trackpad: ctrl/pinch-wheel zooms, drag pans */
+  el.addEventListener('wheel', e => { if (!e.ctrlKey && view.s <= 1.01) return; e.preventDefault(); const [x, y] = rel(e.clientX, e.clientY); if (e.ctrlKey) zoomAt(el, Math.exp(-e.deltaY * .01), x, y); else { view.x -= e.deltaX; view.y -= e.deltaY; applyView(el); } }, { passive: false });
+  el.addEventListener('dblclick', e => { const [x, y] = rel(e.clientX, e.clientY); zoomAt(el, 2, x, y); });
+  el.onmousedown = e => {
+    if (view.s <= 1.01 || e.button) return;
+    const sx = e.clientX, sy = e.clientY, ox = view.x, oy = view.y; dragged = false;
+    const mv = ev => { const dx = ev.clientX - sx, dy = ev.clientY - sy; if (Math.abs(dx) + Math.abs(dy) > 5) dragged = true; view.x = ox + dx; view.y = oy + dy; applyView(el); };
+    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); setTimeout(() => { dragged = false; }, 60); };
+    addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  };
+}
+addEventListener('resize', () => { const el = document.getElementById('lmCanvas'); if (el) applyView(el); });
+
+/* ---------- guided flow: plan helpers ---------- */
+const WHEN = { week: 'This week', month: 'First month', m2: 'Months 2–6', m6: 'Months 6–12', later: 'Later' };
+const WHEN_ORDER = ['week', 'month', 'm2', 'm6', 'later'];
+function findKey(key) {
+  const [aid, ...ts] = key.split('::'), a = SAMPLE.areas.find(x => x.id === aid); if (!a) return null;
+  let items = a.s, path = [], idx = -1, it = null;
+  for (let d = 0; d < ts.length; d++) { idx = items.findIndex(x => x.t === ts[d]); if (idx < 0) return null; it = items[idx]; if (d < ts.length - 1) { path.push(idx); items = it.s || []; } }
+  return { a, it, path, idx };
+}
+function addToPlan(key, auto) {
+  if (plan.some(p => p.k === key)) return;
+  const f = findKey(key); if (!f) return;
+  const act = FL.actions[key];
+  plan.push({ k: key, t: f.it.t, a: f.a.id, when: act ? act.when : 'month', done: false, s: !!auto });
+  put('cn-plan-v1', plan);
+}
+function toggleDone(key) { const p = plan.find(x => x.k === key); if (p) { p.done = !p.done; put('cn-plan-v1', plan); } }
+function seedPlan(d) {
+  const add = k => { if (FL.actions[k]) addToPlan(k, true); };
+  ['body::Skin and pressure injuries', 'body::Medication management', 'emerg::Medical information card', 'emerg::Emergency go-bag', 'psych::Crisis help: 988', 'peers::Peer mentors'].forEach(add);
+  if (d.cause === 'sci') { add('body::Bladder'); add('body::Bowel'); if (d.level !== 'low') add('body::Autonomic dysreflexia'); }
+  if (['hospital', 'rehab'].includes(d.staying)) ['hospital::Case manager and discharge planning', 'hospital::Wheelchair seating clinic', 'home::Home assessment by an OT', 'family::Caregiver training', 'edu::Wheelchair skills training', 'care::Home health', 'psych::The first month home'].forEach(add);
+  if (d.insurance === 'work') { add('work::FMLA leave'); add('insurance::COBRA'); }
+  if (['full', 'part'].includes(d.work)) { add('work::FMLA leave'); add('benefits::Short- and long-term disability insurance'); add('benefits::SSDI'); }
+  if (d.work === 'none') { add('benefits::SSDI'); add('benefits::SSI'); }
+  if (d.insurance === 'medicaid') { add('transport::Medicaid rides to appointments'); add('benefits::Medicaid waivers'); }
+  if ((d.helpers || []).includes('none')) { add('care::Personal care aides'); add('friends::Telling friends what you need'); }
+  (d.hard || []).forEach(a => Object.keys(FL.actions).filter(k => k.startsWith(a + '::')).slice(0, 2).forEach(add));
+}
+const keyHref = k => '#/i/' + encodeURIComponent(k);
+const areaName = id => (SAMPLE.areas.find(a => a.id === id) || {}).t || id;
+function planRow(p) {
+  return `<div class="pl${p.done ? ' done' : ''}"><button class="ck" data-done="${esc(p.k)}" aria-pressed="${p.done}" aria-label="${p.done ? 'Mark not done' : 'Mark done'}: ${esc(p.t)}">${p.done ? '✓' : ''}</button>
+    <a href="${keyHref(p.k)}" class="pl-t"><b>${esc(p.t)}</b><span>${esc(areaName(p.a))}${FL.actions[p.k] ? ' · ' + esc(FL.actions[p.k].who) : ''}</span></a></div>`;
+}
+function wireDone(rerender) { main.querySelectorAll('[data-done]').forEach(b => b.onclick = () => { toggleDone(b.dataset.done); rerender(); }); }
+function toast(t) { let el = document.getElementById('toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); } el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 1800); }
+
+/* ---------- Today ---------- */
+function viewToday() {
+  tabs('today');
+  const open = plan.filter(p => !p.done), soon = open.filter(p => p.when === 'week').concat(open.filter(p => p.when === 'month')).slice(0, 4);
+  const done = plan.filter(p => p.done).length, pct = plan.length ? Math.round(done / plan.length * 100) : 0;
+  main.innerHTML = `<header class="top">${brand}${searchBtn}</header>
+  <section class="page-h"><h1 class="lm-title">${esc(SAMPLE.title)}</h1><p class="muted">See what is coming in your first year, and what to do next.</p></section>
+  ${profile ? '' : `<a href="#/setup/1" class="btn pink block big">Start here · 2 minutes</a><p class="muted small">A few questions, then the app builds your first steps.</p>`}
+  ${profile && (profile.hard || []).length ? `<div class="card"><div class="row-h"><h2 class="h2s">What's hard right now</h2><a href="#/setup/3" class="mono">Change</a></div>
+    <div class="chips">${profile.hard.map((a, i) => `<a class="chip lit" href="#/ripple/${i}">${esc(areaName(a))}</a>`).join('')}</div>
+    <a href="#/ripple/0" class="btn block">See what they affect ›</a></div>` : ''}
+  <div class="card"><div class="row-h"><h2 class="h2s">This week</h2><a href="#/plan" class="mono">My plan ›</a></div>
+    ${soon.length ? `<div class="list">${soon.map(planRow).join('')}</div>` : `<p>${profile ? 'Nothing due right now. Nice work.' : 'Your steps will show here after Start here.'}</p>`}
+    ${plan.length ? `<div class="bar" role="img" aria-label="${done} of ${plan.length} steps done"><i style="width:${pct}%"></i></div><p class="mono">${done} of ${plan.length} steps done · <a href="#/progress">Progress map ›</a></p>` : ''}</div>
+  <a href="#/map" class="mapprev" aria-label="Open the map">${svgMap(SAMPLE, null)}<span>Open the map ›</span></a>
+  ${profile ? `<p class="center"><a href="#/setup/1" class="mono">Update my answers</a></p>` : ''}`;
+  wireDone(viewToday);
+}
+
+/* ---------- Start here: three questions ---------- */
+let draft = null;
+const Q1 = [['cause', 'What put you in the chair?', [['sci', 'Spinal cord injury'], ['brain', 'Stroke or brain injury'], ['auto', 'MS or another autoimmune condition'], ['amp', 'Amputation'], ['nm', 'Nerve or muscle condition'], ['other', 'Something else or not sure']]],
+  ['level', 'Injury level, if you know it', [['neck', 'Neck (C)'], ['upper', 'Upper back (T1–T6)'], ['low', 'T7 and below'], ['unsure', 'Not sure or does not apply']]]];
+const Q2 = [['staying', 'Where are you staying now?', [['hospital', 'Hospital'], ['rehab', 'Rehab'], ['home', 'Home'], ['family', 'With family'], ['facility', 'Nursing facility']]],
+  ['insurance', 'Health insurance', [['medicare', 'Medicare'], ['medicaid', 'Medicaid'], ['work', 'Through work'], ['market', 'Marketplace or private'], ['none', 'None'], ['unsure', 'Not sure']]],
+  ['work', 'Were you working?', [['full', 'Full time'], ['part', 'Part time'], ['none', 'Not working'], ['student', 'Student']]],
+  ['helpers', 'Who helps you? Pick all that fit', [['partner', 'Partner'], ['family', 'Family'], ['friends', 'Friends'], ['aide', 'Paid aide'], ['none', 'No one yet']], true]];
+function viewSetup(step) {
+  tabs('today');
+  if (!draft) draft = JSON.parse(JSON.stringify(profile || { helpers: [], hard: [] }));
+  const opt = (k, v, t, multi) => { const on = multi ? (draft[k] || []).includes(v) : draft[k] === v; return `<button class="opt${multi ? ' m' : ''}" data-k="${k}" data-v="${v}" data-multi="${multi ? 1 : ''}" aria-pressed="${on}">${esc(t)}</button>`; };
+  let body = '';
+  if (step < 3) body = (step === 1 ? Q1 : Q2).map(([k, q, os, multi]) => `<fieldset class="q"><legend class="mono">${esc(q)}</legend><div class="opts">${os.map(([v, t]) => opt(k, v, t, multi)).join('')}</div></fieldset>`).join('');
+  else body = FL.themes.map(([n, c, ids]) => `<fieldset class="q"><legend class="mono" style="color:${c}">${esc(n)}</legend><div class="opts">${ids.map(id => opt('hard', id, areaName(id), true)).join('')}</div></fieldset>`).join('');
+  const titles = ['About your injury', 'Where things stand', "What's hard right now?"];
+  const n = (draft.hard || []).length;
+  main.innerHTML = `<header class="top"><a href="${step === 1 ? '#/' : '#/setup/' + (step - 1)}" class="back">‹ Back</a><span class="mono">${step} of 3</span></header>
+  <div class="steps3">${[1, 2, 3].map(i => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
+  <h1 class="lm-title sm">${titles[step - 1]}</h1>
+  <p class="muted">${step === 1 ? 'This helps the map show what matters for you. You can change it any time.' : step === 3 ? 'Tap what is causing trouble. We will show what it is likely to affect next.' : 'Skip anything you are not sure about.'}</p>
+  ${body}
+  <button class="btn pink block big" id="next">${step < 3 ? 'Next' : n ? `Show me what this affects · ${n}` : 'Build my plan'}</button>`;
+  main.querySelectorAll('.opt').forEach(b => b.onclick = () => {
+    const k = b.dataset.k, v = b.dataset.v;
+    if (b.dataset.multi) { const a = draft[k] = draft[k] || []; const i = a.indexOf(v); if (i >= 0) a.splice(i, 1); else a.push(v); }
+    else draft[k] = draft[k] === v ? null : v;
+    const y = scrollY; viewSetup(step); scrollTo(0, y);
+  });
+  document.getElementById('next').onclick = () => {
+    if (step < 3) { location.hash = '#/setup/' + (step + 1); return; }
+    profile = draft; draft = null; put('cn-profile-v1', profile); seedPlan(profile);
+    location.hash = (profile.hard || []).length ? '#/ripple/0' : '#/plan';
+  };
+}
+
+/* ---------- ripple view ---------- */
+function viewRipple(n) {
+  tabs('map');
+  const hard = (profile && profile.hard) || [];
+  if (!hard.length) { location.hash = '#/setup/3'; return; }
+  n = Math.max(0, Math.min(hard.length - 1, n)); const aid = hard[n], h = SAMPLE.areas.find(a => a.id === aid), B = byId(SAMPLE);
+  const nb = near(SAMPLE, aid), stepsK = Object.keys(FL.actions).filter(k => k.startsWith(aid + '::'));
+  main.innerHTML = `<header class="top"><a href="#/" class="back">‹ Today</a><span class="mono">${n + 1} of ${hard.length}</span></header>
+  <h1 class="lm-title sm">If ${esc(h.t)} is hard…</h1>
+  <a href="#/map/${aid}" class="mapprev rip">${svgMap(SAMPLE, aid)}<span>Open on the map ›</span></a>
+  ${stepsK.length ? `<p class="mono lab">Steps for ${esc(h.t)}</p><div class="list">${stepsK.map(k => { const p = plan.find(x => x.k === k); return `<a class="row" href="${keyHref(k)}">${esc(findKey(k).it.t)}<span class="${p ? 'step' : 'more'}">${p ? (p.done ? '✓ Done' : 'In plan') : 'Step'}</span></a>`; }).join('')}</div>` : ''}
+  <p class="mono lab">…watch these next</p>
+  <div class="list">${nb.map(x => `<a class="why" href="#/map/${x.id}"><b>${esc(B[x.id].t)}</b>${x.why ? `<span>${esc(x.why)}</span>` : ''}</a>`).join('')}</div>
+  <div class="row2"><a class="btn" href="${n ? '#/ripple/' + (n - 1) : '#/setup/3'}">‹ ${n ? 'Prev' : 'Change'}</a><a class="btn pink" href="${n < hard.length - 1 ? '#/ripple/' + (n + 1) : '#/plan'}">${n < hard.length - 1 ? 'Next: ' + esc(areaName(hard[n + 1])) + ' ›' : 'See my plan ›'}</a></div>`;
+}
+
+/* ---------- My plan ---------- */
+function viewPlan() {
+  tabs('plan');
+  const done = plan.filter(p => p.done).length, pct = plan.length ? Math.round(done / plan.length * 100) : 0;
+  main.innerHTML = `<header class="top"><h1 class="lm-title sm" style="margin:0">My plan</h1>${plan.length ? '<button class="btn sm" id="share">Share</button>' : ''}</header>
+  ${plan.length ? `<div class="bar" role="img" aria-label="${done} of ${plan.length} steps done"><i style="width:${pct}%"></i></div><p class="mono">${done} of ${plan.length} steps done · <a href="#/progress">Progress map ›</a></p>
+    ${WHEN_ORDER.map(w => { const L = plan.filter(p => p.when === w); return L.length ? `<p class="mono lab">${WHEN[w].toUpperCase()}</p><div class="list">${L.map(planRow).join('')}</div>` : ''; }).join('')}
+    <p class="muted small">Add more steps from any item on the map. Tap a step to see what to do, when, and who to call.</p>`
+    : `<div class="card"><p>Your plan is empty.</p><a href="#/setup/1" class="btn pink block">Start here · 2 minutes</a><p class="muted small">Or add steps from any item on the map.</p></div>`}
+  <textarea class="out" id="out" hidden readonly aria-label="Your plan as text"></textarea>`;
+  wireDone(viewPlan);
+  const sh = document.getElementById('share');
+  if (sh) sh.onclick = () => {
+    const txt = 'My plan (' + done + ' of ' + plan.length + ' done)\n' + WHEN_ORDER.map(w => { const L = plan.filter(p => p.when === w); return L.length ? '\n' + WHEN[w] + '\n' + L.map(p => (p.done ? '[x] ' : '[ ] ') + p.t + ' (' + areaName(p.a) + ')').join('\n') : ''; }).join('\n');
+    if (navigator.share) navigator.share({ title: 'My plan', text: txt }).catch(() => {});
+    else { const o = document.getElementById('out'); o.value = txt; o.hidden = false; o.select(); try { navigator.clipboard.writeText(txt).then(() => toast('Copied. Paste it in a text or email.')); } catch (e) {} }
+  };
+}
+
+/* ---------- progress map ---------- */
+function areaStatus(id) { const L = plan.filter(p => p.a === id); if (!L.length) return 'none'; return L.every(p => p.done) ? 'done' : 'doing'; }
+const ST = { done: '#4FD1B5', doing: '#FFC145', none: '#4B5563' };
+function viewProgress() {
+  tabs('plan');
+  const c = { done: 0, doing: 0, none: 0 }; SAMPLE.areas.forEach(a => c[areaStatus(a.id)]++);
+  const next = plan.find(p => !p.done && p.when === 'week') || plan.find(p => !p.done);
+  main.innerHTML = `<header class="top"><a href="#/plan" class="back">‹ My plan</a></header>
+  <h1 class="lm-title sm">Your progress</h1><p class="muted">Areas fill in as you finish their steps.</p>
+  <div class="legend"><span><i style="background:${ST.done}"></i>Handled · ${c.done}</span><span><i style="background:${ST.doing}"></i>In progress · ${c.doing}</span><span><i style="background:${ST.none}"></i>Not started · ${c.none}</span></div>
+  <div class="lm-map">${svgMap(SAMPLE, null, false, { hub: id => ST[areaStatus(id)], tile: id => ST[areaStatus(id)], tileOp: id => areaStatus(id) === 'none' ? .35 : .9 })}</div>
+  ${next ? `<div class="card"><p class="mono">NEXT UP</p>${planRow(next)}</div>` : ''}`;
+  wireDone(viewProgress);
+}
+
+/* ---------- Safety ---------- */
+function viewSafety() {
+  tabs('safety');
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const dl = FL.deadlines.map(([k, t, when, note, days, label]) => {
+    let due = '';
+    if (days && dates[k]) { const d = new Date(dates[k] + 'T00:00:00'); d.setDate(d.getDate() + days); const left = Math.round((d - today) / 864e5); due = `<span class="due${left < 0 ? ' past' : left <= 14 ? ' soon' : ''}">${left < 0 ? 'Passed ' + d.toLocaleDateString() : left + ' days left · ' + d.toLocaleDateString()}</span>`; }
+    return `<div class="dl"><div class="row-h"><b>${esc(t)}</b><span class="mono">${esc(when)}</span></div><p>${esc(note)}</p>
+      <label class="fl small">${esc(label)}<input type="date" data-date="${k}" value="${esc(dates[k] || '')}"></label>${due}</div>`;
+  }).join('');
+  main.innerHTML = `<header class="top"><h1 class="lm-title sm" style="margin:0">Safety first</h1><a href="tel:911" class="btn sm sos">Call 911</a></header>
+  <p class="muted">Know these warning signs. They cause most first-year emergencies.</p>
+  ${FL.warnings.map(([t, s, d]) => `<div class="warn"><b>${esc(t)}</b><p><strong>Signs:</strong> ${esc(s)}</p><p><strong>Do:</strong> ${esc(d)}</p></div>`).join('')}
+  <div class="card"><p><strong>Feeling unsafe or hopeless?</strong> Call or text <a href="tel:988">988</a> any time.</p><a href="#/card" class="btn block">My medical card</a></div>
+  <h2 class="h2s lab">Deadlines you can't miss</h2><p class="muted small">Enter a date and the app shows how long you have.</p>
+  ${dl}<p class="mono">General guidance. Rules vary by plan and state.</p>`;
+  main.querySelectorAll('[data-date]').forEach(i => i.onchange = () => { dates[i.dataset.date] = i.value; put('cn-dates-v1', dates); const y = scrollY; viewSafety(); scrollTo(0, y); });
+}
+const CARD_F = [['name', 'Name'], ['injury', 'Injury and level'], ['conditions', 'Other conditions'], ['meds', 'Medicines and doses'], ['allergies', 'Allergies'], ['ad', 'Dysreflexia: what usually triggers it and my normal blood pressure'], ['doctors', 'My doctors'], ['contact', 'Emergency contact']];
+function viewCard() {
+  tabs('safety');
+  main.innerHTML = `<header class="top"><a href="#/safety" class="back">‹ Safety</a></header>
+  <h1 class="lm-title sm">My medical card</h1><p class="muted">Show this to ER staff or responders. It stays on this phone only.</p>
+  <div class="medcard" id="mc">${CARD_F.map(([k, l]) => card[k] ? `<p><span class="mono">${esc(l)}</span><br>${esc(card[k])}</p>` : '').join('') || '<p class="muted">Fill in the form below.</p>'}</div>
+  ${CARD_F.map(([k, l]) => `<label class="fl">${esc(l)}<textarea rows="${k === 'meds' ? 3 : 1}" data-card="${k}">${esc(card[k] || '')}</textarea></label>`).join('')}`;
+  main.querySelectorAll('[data-card]').forEach(i => i.oninput = () => { card[i.dataset.card] = i.value; put('cn-card-v1', card); document.getElementById('mc').innerHTML = CARD_F.map(([k, l]) => card[k] ? `<p><span class="mono">${esc(l)}</span><br>${esc(card[k])}</p>` : '').join(''); });
+}
+
+/* ---------- search ---------- */
+let lastQ = '';
+function viewSearch() {
+  tabs('map');
+  main.innerHTML = `<header class="top"><a href="javascript:history.back()" class="back">‹ Back</a></header>
+  <label class="fl">Search everything<input type="search" id="sq" value="${esc(lastQ)}" placeholder="For example: chair, SSDI, pain"></label>
+  <p class="mono" id="sc"></p><div class="list" id="sr"></div>`;
+  const run = () => {
+    const q = lastQ = document.getElementById('sq').value.trim().toLowerCase(), R = [];
+    if (q.length > 1) SAMPLE.areas.forEach(a => {
+      if (a.t.toLowerCase().includes(q)) R.push([a.t, 'Area', '#/map/' + a.id]);
+      a.s.forEach(it => { if (it.t.toLowerCase().includes(q)) R.push([it.t, a.t, keyHref(a.id + '::' + it.t)]); (it.s || []).forEach(sb => { if (sb.t.toLowerCase().includes(q)) R.push([sb.t, a.t + ' › ' + it.t, keyHref(a.id + '::' + it.t + '::' + sb.t)]); }); });
+    });
+    document.getElementById('sc').textContent = q.length > 1 ? R.length + ' results' : '';
+    document.getElementById('sr').innerHTML = R.slice(0, 60).map(([t, w, h]) => `<a class="row" href="${h}"><span><b>${esc(t)}</b><br><span class="mono">${esc(w)}</span></span><span aria-hidden="true">›</span></a>`).join('');
+  };
+  const i = document.getElementById('sq'); i.oninput = run; run(); i.focus();
+}
+
+/* ---------- My ecosystem ---------- */
 function viewMaps() {
   tabs('maps');
   main.innerHTML = `<header class="top">${brand}</header>
-  <section class="page-h"><h1 class="lm-title">My maps</h1><p class="muted">Map your own situation. Your maps stay on this phone.</p></section>
+  <section class="page-h"><h1 class="lm-title">My ecosystem</h1><p class="muted">Map how the parts of your own life connect. Everything stays on this phone.</p></section>
   <p class="mono lab">Start a new map</p>
-  <div class="starts"><button class="start pink" id="newBlank"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg><span><b>Blank map</b>Add your own areas</span></button>
-    <button class="start" id="newCopy"><img src="icon.svg" alt="" width="34" height="34"><span><b>Copy the first-year map</b>Keep what fits, cut the rest</span></button></div>
-  <p class="mono lab">Your maps</p>
-  ${mine.length ? `<div class="mylist">${mine.map(m => `<div class="mine"><a href="#/m/${encodeURIComponent(m.id)}" class="mine-a"><span class="thumb">${svgMap(m, null, true)}</span><span><b>${esc(m.title || 'Untitled map')}</b><span class="mono">${m.areas.length} areas · ${m.links.length} links</span></span></a>
+  <div class="starts"><button class="start pink" id="newBlank"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg><span><b>Build your own ecosystem</b>Start blank and add what matters in your life</span></button>
+    <button class="start" id="newCopy"><img src="icon.svg" alt="" width="34" height="34"><span><b>Start from the Wheelchair Ecosystem</b>Keep what fits, cut the rest</span></button></div>
+  <p class="mono lab">Your ecosystems</p>
+  ${mine.length ? `<div class="mylist">${mine.map(m => `<div class="mine"><a href="#/m/${encodeURIComponent(m.id)}" class="mine-a"><span class="thumb">${svgMap(m, null, true)}</span><span><b>${esc(m.title || 'Untitled ecosystem')}</b><span class="mono">${m.areas.length} areas · ${m.links.length} links</span></span></a>
       <div class="mine-tools"><button class="btn sm" data-export="${m.id}">Export</button><button class="btn sm" data-dup="${m.id}">Duplicate</button><button class="btn sm danger" data-del="${m.id}">Delete</button></div></div>`).join('')}</div>`
-    : `<div class="card"><p>No maps yet. Start with a blank map, or copy the first-year map and make it yours.</p></div>`}
-  <div class="row2"><button class="btn" id="importBtn">Import a map</button></div><input type="file" id="importFile" accept=".json,application/json" hidden>`;
+    : `<div class="card"><p>No ecosystems yet. Build your own from scratch, or start from the Wheelchair Ecosystem and make it yours.</p></div>`}
+  <div class="row2"><button class="btn" id="importBtn">Import an ecosystem</button></div><input type="file" id="importFile" accept=".json,application/json" hidden>`;
   const $ = id => document.getElementById(id);
-  $('newBlank').onclick = () => { const m = { id: uid('map'), title: 'My map', intro: '', center: 'Me', areas: [{ id: uid('a'), t: 'First area', x: '', s: [] }], links: [] }; mine.push(m); save(); editing = true; location.hash = '#/m/' + m.id; };
-  $('newCopy').onclick = () => { const m = clean(JSON.parse(JSON.stringify(SAMPLE))); delete m.injuries; m.id = uid('map'); m.title = 'My first year'; mine.push(m); save(); editing = true; location.hash = '#/m/' + m.id; };
+  $('newBlank').onclick = () => { const m = { id: uid('map'), title: 'My ecosystem', intro: '', center: 'Me', areas: [{ id: uid('a'), t: 'First area', x: '', s: [] }], links: [] }; mine.push(m); save(); editing = true; location.hash = '#/m/' + m.id; };
+  $('newCopy').onclick = () => { const m = clean(JSON.parse(JSON.stringify(SAMPLE))); delete m.injuries; m.id = uid('map'); m.title = 'My wheelchair ecosystem'; mine.push(m); save(); editing = true; location.hash = '#/m/' + m.id; };
   main.querySelectorAll('[data-export]').forEach(b => b.onclick = () => exportMap(mine.find(m => m.id === b.dataset.export)));
   main.querySelectorAll('[data-dup]').forEach(b => b.onclick = () => { const c = JSON.parse(JSON.stringify(mine.find(m => m.id === b.dataset.dup))); c.id = uid('map'); c.title += ' (copy)'; mine.push(c); save(); viewMaps(); });
-  main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const m = mine.find(x => x.id === b.dataset.del); confirmBox(`Delete the map "${m.title}"? This can't be undone.`, 'Delete', () => { mine = mine.filter(x => x !== m); save(); viewMaps(); }); });
+  main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const m = mine.find(x => x.id === b.dataset.del); confirmBox(`Delete the ecosystem "${m.title}"? This can't be undone.`, 'Delete', () => { mine = mine.filter(x => x !== m); save(); viewMaps(); }); });
   $('importBtn').onclick = () => $('importFile').click();
   $('importFile').onchange = e => {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(t => {
-      try { const m = clean(JSON.parse(t)); if (!m.areas.length) throw 0; m.id = uid('map'); m.title = String(m.title || 'Imported map'); m.intro = String(m.intro || ''); m.center = String(m.center ?? 'Me'); mine.push(m); save(); location.hash = '#/m/' + m.id; }
-      catch (err) { confirmBox('That file is not a Connected map.', null); }
+      try { const m = clean(JSON.parse(t)); if (!m.areas.length) throw 0; m.id = uid('map'); m.title = String(m.title || 'Imported ecosystem'); m.intro = String(m.intro || ''); m.center = String(m.center ?? 'Me'); mine.push(m); save(); location.hash = '#/m/' + m.id; }
+      catch (err) { confirmBox('That file is not a Connected ecosystem.', null); }
     });
   };
 }
@@ -374,17 +654,29 @@ function confirmBox(msg, yesLabel, yes) {
 
 /* ---------- router ---------- */
 let last = null;
+function openSample(aid, f) {
+  if (last !== 'sample') { view = { s: 1, x: 0, y: 0 }; revealed = false; }
+  last = 'sample'; cur = SAMPLE; editing = false; sel = aid || null; focus = f || null; viewMap();
+}
 function route() {
   const h = location.hash.replace(/^#/, '') || '/';
-  const mm = h.match(/^\/m\/(.+)$/);
-  if (h === '/maps') { last = 'maps'; cur = null; viewMaps(); }
-  else if (mm && getMap(decodeURIComponent(mm[1]))) {
-    const id = decodeURIComponent(mm[1]); if (last !== id) { sel = null; focus = null; zoom = 1; revealed = false; } last = id;
+  let m;
+  if (h === '/') { last = null; viewToday(); }
+  else if ((m = h.match(/^\/setup\/(\d)$/))) { if (m[1] === '1' && !draft) draft = null; viewSetup(+m[1]); }
+  else if ((m = h.match(/^\/ripple\/(\d+)$/))) viewRipple(+m[1]);
+  else if (h === '/plan') viewPlan();
+  else if (h === '/progress') viewProgress();
+  else if (h === '/safety') viewSafety();
+  else if (h === '/card') viewCard();
+  else if (h === '/search') viewSearch();
+  else if (h === '/maps') { last = 'maps'; cur = null; viewMaps(); }
+  else if (h === '/map') openSample(last === 'sample' ? sel : null, last === 'sample' ? focus : null);
+  else if ((m = h.match(/^\/map\/([\w-]+)$/))) openSample(m[1], null);
+  else if ((m = h.match(/^\/i\/(.+)$/))) { const f = findKey(decodeURIComponent(m[1])); if (f) openSample(f.a.id, { path: f.path, item: f.idx }); else viewToday(); }
+  else if ((m = h.match(/^\/m\/(.+)$/)) && getMap(decodeURIComponent(m[1]))) {
+    const id = decodeURIComponent(m[1]); if (last !== id) { sel = null; focus = null; view = { s: 1, x: 0, y: 0 }; revealed = false; } last = id;
     cur = getMap(id); viewMap();
-  } else {
-    if (last !== SAMPLE.id) { sel = null; focus = null; zoom = 1; revealed = false; editing = false; } last = SAMPLE.id;
-    cur = SAMPLE; editing = false; viewMap();
-  }
+  } else viewToday();
   scrollTo(0, 0);
 }
 addEventListener('hashchange', route);

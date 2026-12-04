@@ -1,7 +1,7 @@
 {
   "name": "Connected",
   "short_name": "Connected",
-  "description": "The first year in a wheelchair, as a map of how everything connects.",
+  "description": "The Wheelchair Ecosystem: how every part of life connects.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
