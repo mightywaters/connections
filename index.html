@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Connected</title>
+<title>Roll Map</title>
 <meta name="description" content="The Wheelchair Ecosystem: how every part of life connects after becoming a wheelchair user.">
 <meta name="theme-color" content="#050B16">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Connected">
+<meta name="apple-mobile-web-app-title" content="Roll Map">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -135,6 +135,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .dlg-box p{margin:0 0 6px}
 .iconbtn{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
 .toprow{display:flex;align-items:center;gap:10px}
+.lpick{display:flex;align-items:center;gap:10px;margin-top:12px;font:700 .8rem "Space Mono",monospace;color:var(--soft);text-transform:uppercase;letter-spacing:.06em}
+.lpick select{flex:1;max-width:260px;min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:600 1rem "Public Sans",sans-serif;text-transform:none;letter-spacing:0}
+.lm-alt text{paint-order:stroke;stroke:#050B16;stroke-width:5px}
 .toggles{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tgl{min-height:40px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--soft);font:600 .85rem "Public Sans",sans-serif;cursor:pointer}
 .tgl[aria-pressed="true"]{background:var(--pink);border-color:var(--pink);color:var(--dark)}
@@ -185,6 +188,7 @@ textarea.out{width:100%;min-height:160px;margin-top:12px;padding:10px;border-rad
 <nav id="tabs" aria-label="Main"></nav>
 <script src="data.js"></script>
 <script src="flow.js"></script>
+<script src="layouts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

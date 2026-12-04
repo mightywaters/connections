@@ -1,6 +1,6 @@
 {
-  "name": "Connected",
-  "short_name": "Connected",
+  "name": "Roll Map",
+  "short_name": "Roll Map",
   "description": "The Wheelchair Ecosystem: how every part of life connects.",
   "start_url": "./",
   "scope": "./",

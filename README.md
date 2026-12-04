@@ -1,4 +1,4 @@
-# Connected
+# Roll Map
 
 A mobile web app with the Wheelchair Ecosystem: 30 areas of life after becoming a wheelchair user (injury, hospital, billing, family, friends, DME, health insurance, social, psychological, faith, fitness, health, pain, home access, getting around, benefits, work, care, peer support, training, travel, leisure, volunteer, emergencies, legal, technology, parenting, pets, research and daily living), the 446 things inside them, and the 239 connections between them, each with the reason it exists.
 

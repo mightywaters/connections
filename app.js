@@ -1,4 +1,4 @@
-/* Connected — the first year in a wheelchair, as a network map.
+/* Roll Map — the first year in a wheelchair, as a network map.
    Home is the map. Tap an area to light its connections, zoom in to see its labeled parts,
    and build your own under My ecosystem. Everything stays on the device. */
 (() => {
@@ -38,6 +38,7 @@ const THEME_OF = {}; FL.themes.forEach(([n, c, ids]) => ids.forEach(id => { THEM
 const store = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 let profile = store('cn-profile-v1', null), plan = store('cn-plan-v1', []), prefs = store('cn-prefs-v1', { later: false, theme: false });
+if (!prefs.layout) prefs.layout = 'orbits';
 let card = store('cn-card-v1', {}), dates = store('cn-dates-v1', {});
 const isLater = (aid, t) => !prefs.later && LATER.has(aid + '::' + t);
 const vis = h => h.s.map((it, i) => ({ it, i })).filter(o => !isLater(h.id, o.it.t));
@@ -117,6 +118,24 @@ function svgMap(m, s, thumb, co) {
     <g class="lm-reveal${revealed || thumb ? ' done' : ''}">${spokes}${edges}${bursts}${tiles}</g>${you}<g class="lm-tls">${tlabels}</g>${hubs}${labels}</svg>`;
 }
 
+/* ---------- chosen layout (Orbits by default; Original is the force-directed web) ---------- */
+function drawMap(m, s, preview) {
+  const LY = window.CN_LAYOUTS;
+  if (LY && prefs.layout !== 'original') {
+    const ids = new Set(m.areas.map(a => a.id)), B = byId(m);
+    let groups;
+    if (m === SAMPLE && FL.themes.length) {
+      groups = FL.themes.map(([n, c, g]) => [n, c, g.filter(i => ids.has(i))]);
+      const seen = new Set(groups.flatMap(g => g[2])), rest = m.areas.map(a => a.id).filter(i => !seen.has(i));
+      if (rest.length) groups.push(['Other', '#6F8CFF', rest]);
+    } else groups = [['All areas', '#6F8CFF', m.areas.map(a => a.id)]];
+    const r = LY.draw(prefs.layout, { areas: m.areas, links: m.links, sel: s, groups, count: id => vis(B[id]).length, center: m.center || '', title: m.title, key: m.id + ':' + sig(m), preview: !!preview });
+    if (r) return r;
+  }
+  const { W, H } = dims(m.areas.length);
+  return { W, H, svg: svgMap(m, s) };
+}
+
 /* ---------- zoomed-in drawing: labeled tiles fan out from one hub ---------- */
 function wrap(t, n) {
   const words = String(t).split(/\s+/), out = []; let line = '';
@@ -147,7 +166,7 @@ function svgFocus(center, items, on) {
 }
 
 /* ---------- shared pieces ---------- */
-const brand = `<a href="#/" class="brand"><img src="icon.svg" alt="" width="30" height="30">Connected</a>`;
+const brand = `<a href="#/" class="brand"><img src="icon.svg" alt="" width="30" height="30">Roll Map</a>`;
 const TABS = [['today', '#/', 'Today', '<path d="M3 11l9-7 9 7v9H3z"/>'], ['map', '#/map', 'Map', '<rect x="3" y="3" width="6" height="6"/><rect x="15" y="15" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><path d="M9 6h6M18 9v6M8 8l8 8"/>'],
   ['plan', '#/plan', 'My plan', '<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'], ['safety', '#/safety', 'Safety', '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v5M12 16v.5"/>']];
 function tabs(which) {
@@ -187,8 +206,10 @@ function head(m) {
   if (editing) return `<label class="fl">Ecosystem name<input id="fTitle" value="${esc(m.title)}"></label>
     <label class="fl">Short description<textarea id="fIntro" rows="2">${esc(m.intro)}</textarea></label>
     <label class="fl">Center label (leave blank for none)<input id="fCenter" value="${esc(m.center)}" maxlength="14"></label>`;
-  const tg = m === SAMPLE ? `<div class="toggles"><button class="tgl" data-pref="theme" aria-pressed="${!!prefs.theme}">Color by theme</button><button class="tgl" data-pref="later" aria-pressed="${!!prefs.later}">Show later items</button></div>
-    ${prefs.theme ? `<div class="legend">${FL.themes.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : ''}` : '';
+  const orig = prefs.layout === 'original' || !window.CN_LAYOUTS;
+  const pickL = window.CN_LAYOUTS ? `<label class="lpick">Layout<select id="layoutPick">${window.CN_LAYOUTS.list.map(([k, t]) => `<option value="${k}"${prefs.layout === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '';
+  const tg = pickL + (m === SAMPLE ? `<div class="toggles">${orig ? `<button class="tgl" data-pref="theme" aria-pressed="${!!prefs.theme}">Color by theme</button>` : ''}<button class="tgl" data-pref="later" aria-pressed="${!!prefs.later}">Show later items</button></div>
+    ${prefs.theme || !orig ? `<div class="legend">${FL.themes.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : ''}` : '');
   return `<h1 class="lm-title">${esc(m.title)}</h1><p class="muted">${m.areas.length} areas, ${m.links.length} connections. ${focus ? 'Tap a label to open it.' : 'Tap any area to see what is inside and what it affects.'}</p>${tg}`;
 }
 function wireHead(m) {
@@ -207,8 +228,8 @@ function paint() {
       <div class="lm-canvas">${svgFocus(f.name, f.vis, focus.item)}</div>
       <button class="mapbtn wide" id="zoomOut" aria-label="Zoom out to the whole map"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/></svg>Whole map</button>`;
   } else {
-    const { W, H } = dims(m.areas.length);
-    box.innerHTML = `<div class="lm-canvas" id="lmCanvas" style="aspect-ratio:${W}/${H}"><div class="lm-pan" id="lmPan">${svgMap(m, sel)}</div></div>
+    const D = drawMap(m, sel);
+    box.innerHTML = `<div class="lm-canvas" id="lmCanvas" style="aspect-ratio:${D.W}/${D.H}"><div class="lm-pan" id="lmPan">${D.svg}</div></div>
       <div class="mapbtns"><button class="mapbtn" id="zIn" aria-label="Zoom in">+</button><button class="mapbtn" id="zOut" aria-label="Zoom out">−</button><button class="mapbtn fit" id="zFit" aria-label="Fit the whole map">Fit</button></div>
       <span class="zhint" id="zHint">Pinch, double-tap or + to zoom</span>`;
   }
@@ -220,8 +241,8 @@ function lightMap() {
   clearTimeout(lightMap.t);
   lightMap.t = setTimeout(() => {
     if (focus) return;
-    const z = document.getElementById('lmPan'); if (z) z.innerHTML = svgMap(cur, sel);
-    document.querySelectorAll('.lm-svg [data-hub]').forEach(g => g.onclick = () => { if (!dragged) pick(g.dataset.hub); });
+    const z = document.getElementById('lmPan'); if (z) z.innerHTML = drawMap(cur, sel).svg;
+    wireSvg();
     document.getElementById('lmChips').querySelectorAll('[data-pick]').forEach((b, i) => { const a = cur.areas[i]; if (a) b.textContent = pad(i + 1) + ' ' + a.t; });
   }, 250);
 }
@@ -300,10 +321,15 @@ function setFocus(f, scroll) {
   if (scroll) document.getElementById(scroll).scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 
+function wireSvg() {
+  main.querySelectorAll('.lm-svg [data-hub]').forEach(g => g.onclick = () => { if (!dragged) pick(g.dataset.hub); });
+  main.querySelectorAll('.lm-svg [data-spin]').forEach(g => g.onclick = e => { e.stopPropagation(); if (dragged) return; window.CN_LAYOUTS.spin(+g.dataset.spin, sel); const z = document.getElementById('lmPan'); if (z) { z.innerHTML = drawMap(cur, sel).svg; wireSvg(); } });
+}
 function wire() {
   const m = cur, $ = id => document.getElementById(id), q = s => main.querySelectorAll(s);
   q('[data-pick]').forEach(b => b.onclick = () => pick(b.dataset.pick));
-  q('.lm-svg [data-hub]').forEach(g => g.onclick = () => { if (!dragged) pick(g.dataset.hub); });
+  wireSvg();
+  if ($('layoutPick')) $('layoutPick').onchange = e => { prefs.layout = e.target.value; put('cn-prefs-v1', prefs); viewMap(); };
   q('[data-step]').forEach(b => b.onclick = () => { const i = m.areas.findIndex(a => a.id === sel), n = m.areas.length; pick(m.areas[(i + +b.dataset.step + n) % n].id); });
   if ($('lmCanvas')) wireZoom($('lmCanvas'));
   if ($('zoomIn')) $('zoomIn').onclick = () => setFocus({ path: [], item: null }, 'lmMap');
@@ -469,7 +495,7 @@ function viewToday() {
   <div class="card"><div class="row-h"><h2 class="h2s">This week</h2><a href="#/plan" class="mono">My plan ›</a></div>
     ${soon.length ? `<div class="list">${soon.map(planRow).join('')}</div>` : `<p>${profile ? 'Nothing due right now. Nice work.' : 'Your steps will show here after Start here.'}</p>`}
     ${plan.length ? `<div class="bar" role="img" aria-label="${done} of ${plan.length} steps done"><i style="width:${pct}%"></i></div><p class="mono">${done} of ${plan.length} steps done · <a href="#/progress">Progress map ›</a></p>` : ''}</div>
-  <a href="#/map" class="mapprev" aria-label="Open the map">${svgMap(SAMPLE, null)}<span>Open the map ›</span></a>
+  <a href="#/map" class="mapprev" aria-label="Open the map">${drawMap(SAMPLE, null, true).svg}<span>Open the map ›</span></a>
   ${profile ? `<p class="center"><a href="#/setup/1" class="mono">Update my answers</a></p>` : ''}`;
   wireDone(viewToday);
 }
@@ -519,7 +545,7 @@ function viewRipple(n) {
   const nb = near(SAMPLE, aid), stepsK = Object.keys(FL.actions).filter(k => k.startsWith(aid + '::'));
   main.innerHTML = `<header class="top"><a href="#/" class="back">‹ Today</a><span class="mono">${n + 1} of ${hard.length}</span></header>
   <h1 class="lm-title sm">If ${esc(h.t)} is hard…</h1>
-  <a href="#/map/${aid}" class="mapprev rip">${svgMap(SAMPLE, aid)}<span>Open on the map ›</span></a>
+  <a href="#/map/${aid}" class="mapprev rip">${drawMap(SAMPLE, aid, true).svg}<span>Open on the map ›</span></a>
   ${stepsK.length ? `<p class="mono lab">Steps for ${esc(h.t)}</p><div class="list">${stepsK.map(k => { const p = plan.find(x => x.k === k); return `<a class="row" href="${keyHref(k)}">${esc(findKey(k).it.t)}<span class="${p ? 'step' : 'more'}">${p ? (p.done ? '✓ Done' : 'In plan') : 'Step'}</span></a>`; }).join('')}</div>` : ''}
   <p class="mono lab">…watch these next</p>
   <div class="list">${nb.map(x => `<a class="why" href="#/map/${x.id}"><b>${esc(B[x.id].t)}</b>${x.why ? `<span>${esc(x.why)}</span>` : ''}</a>`).join('')}</div>
@@ -631,7 +657,7 @@ function viewMaps() {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(t => {
       try { const m = clean(JSON.parse(t)); if (!m.areas.length) throw 0; m.id = uid('map'); m.title = String(m.title || 'Imported ecosystem'); m.intro = String(m.intro || ''); m.center = String(m.center ?? 'Me'); mine.push(m); save(); location.hash = '#/m/' + m.id; }
-      catch (err) { confirmBox('That file is not a Connected ecosystem.', null); }
+      catch (err) { confirmBox('That file is not a Roll Map ecosystem.', null); }
     });
   };
 }

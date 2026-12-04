@@ -3609,6 +3609,51 @@ window.CN_SAMPLES = [{
    "daily",
    "work",
    "Long morning routines affect when you can start work."
+  ],
+  [
+   "pain",
+   "emerg",
+   "Sudden severe pain can be a warning sign, like dysreflexia or a hidden injury, so know when to call for help."
+  ],
+  [
+   "pain",
+   "friends",
+   "Pain can make you cancel plans; friends who understand keep inviting you anyway."
+  ],
+  [
+   "pain",
+   "transport",
+   "Long rides, bumpy roads and transfers in and out of vehicles can make pain worse."
+  ],
+  [
+   "pain",
+   "volunteer",
+   "Pain shapes which volunteer roles and schedules work, and helping others can take your mind off it."
+  ],
+  [
+   "pain",
+   "church",
+   "Faith, prayer and meditation help many people cope with pain, and pain can make it hard to attend services."
+  ],
+  [
+   "pain",
+   "family",
+   "Pain affects mood and patience at home, and family often helps with pain routines."
+  ],
+  [
+   "pain",
+   "home",
+   "Hard transfers, reaching and a poor bed or chair setup at home can add pain."
+  ],
+  [
+   "pain",
+   "parent",
+   "Pain makes lifting, carrying and keeping up with kids harder."
+  ],
+  [
+   "pain",
+   "pets",
+   "Pets bring comfort and distraction, though walking and caring for them can strain sore shoulders."
   ]
  ],
  "injuries": [
