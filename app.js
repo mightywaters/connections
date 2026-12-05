@@ -11,6 +11,26 @@ const PINK = '#FF4FA3';
 
 /* ---------- data ---------- */
 const SAMPLE = window.CN_SAMPLES[0];
+/* creator mode: the app's creator can change the Wheelchair Ecosystem's connections on their phone,
+   then download a new data.js to publish them. Turned on by opening #/creator. */
+const lk = (a, b) => [a, b].sort().join('|');
+const PUB = SAMPLE.links.map(l => l.slice());
+let creator = false, cdiff = { add: [], del: [], why: {} };
+try { creator = JSON.parse(localStorage.getItem('cn-creator-v1')) === true; const d = JSON.parse(localStorage.getItem('cn-creator-links-v1')); if (d) cdiff = d; } catch (e) {}
+(function applyDiff() {
+  const ids = new Set(SAMPLE.areas.map(a => a.id)), del = new Set(cdiff.del || []);
+  SAMPLE.links = SAMPLE.links.filter(l => !del.has(lk(l[0], l[1])));
+  const have = new Set(SAMPLE.links.map(l => lk(l[0], l[1])));
+  (cdiff.add || []).forEach(([a, b]) => { if (ids.has(a) && ids.has(b) && a !== b && !have.has(lk(a, b))) { SAMPLE.links.push([a, b, '']); have.add(lk(a, b)); } });
+  SAMPLE.links.forEach(l => { const w = (cdiff.why || {})[lk(l[0], l[1])]; if (w != null) l[2] = w; });
+})();
+function saveCreatorDiff() {
+  const pub = Object.fromEntries(PUB.map(l => [lk(l[0], l[1]), l[2] || ''])), now = Object.fromEntries(SAMPLE.links.map(l => [lk(l[0], l[1]), l]));
+  cdiff = { add: SAMPLE.links.filter(l => !(lk(l[0], l[1]) in pub)).map(l => [l[0], l[1]]), del: Object.keys(pub).filter(k => !(k in now)), why: {} };
+  for (const [k, l] of Object.entries(now)) if ((l[2] || '') !== (pub[k] ?? '')) cdiff.why[k] = l[2] || '';
+  try { localStorage.setItem('cn-creator-links-v1', JSON.stringify(cdiff)); } catch (e) {}
+}
+const creatorChanges = () => cdiff.add.length + cdiff.del.length + Object.keys(cdiff.why).filter(k => !cdiff.add.some(([a, b]) => lk(a, b) === k)).length;
 const INJ = Object.fromEntries((SAMPLE.injuries || []).map(i => [i.t, i]));
 const norm = it => typeof it === 'string' ? { t: it } : it;
 function clean(m) {
@@ -38,7 +58,7 @@ const THEME_OF = {}; FL.themes.forEach(([n, c, ids]) => ids.forEach(id => { THEM
 const store = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 let profile = store('cn-profile-v1', null), plan = store('cn-plan-v1', []), prefs = store('cn-prefs-v1', { later: false, theme: false });
-if (!prefs.layout) prefs.layout = 'orbits';
+{ const LY = window.CN_LAYOUTS; if (LY && !LY.list.some(l => l[0] === prefs.layout2)) prefs.layout2 = LY.def; }
 let card = store('cn-card-v1', {}), dates = store('cn-dates-v1', {});
 const isLater = (aid, t) => !prefs.later && LATER.has(aid + '::' + t);
 const vis = h => h.s.map((it, i) => ({ it, i })).filter(o => !isLater(h.id, o.it.t));
@@ -121,7 +141,7 @@ function svgMap(m, s, thumb, co) {
 /* ---------- chosen layout (Orbits by default; Original is the force-directed web) ---------- */
 function drawMap(m, s, preview) {
   const LY = window.CN_LAYOUTS;
-  if (LY && prefs.layout !== 'original') {
+  if (LY) {
     const ids = new Set(m.areas.map(a => a.id)), B = byId(m);
     let groups;
     if (m === SAMPLE && FL.themes.length) {
@@ -129,7 +149,7 @@ function drawMap(m, s, preview) {
       const seen = new Set(groups.flatMap(g => g[2])), rest = m.areas.map(a => a.id).filter(i => !seen.has(i));
       if (rest.length) groups.push(['Other', '#6F8CFF', rest]);
     } else groups = [['All areas', '#6F8CFF', m.areas.map(a => a.id)]];
-    const r = LY.draw(prefs.layout, { areas: m.areas, links: m.links, sel: s, groups, count: id => vis(B[id]).length, center: m.center || '', title: m.title, key: m.id + ':' + sig(m), preview: !!preview });
+    const r = LY.draw(prefs.layout2, { areas: m.areas, links: m.links, sel: s, groups, count: id => vis(B[id]).length, center: m.center || '', title: m.title, key: m.id + ':' + sig(m), preview: !!preview });
     if (r) return r;
   }
   const { W, H } = dims(m.areas.length);
@@ -203,14 +223,15 @@ function viewMap() {
   setTimeout(() => { revealed = true; }, 1700);
 }
 function head(m) {
+  const gridBtn = m !== SAMPLE || creator ? `<a class="btn sm gridbtn" href="#/grid/${encodeURIComponent(m.id)}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>${m === SAMPLE ? 'Edit connections (creator)' : 'Connection grid'}</a>` : '';
   if (editing) return `<label class="fl">Ecosystem name<input id="fTitle" value="${esc(m.title)}"></label>
     <label class="fl">Short description<textarea id="fIntro" rows="2">${esc(m.intro)}</textarea></label>
-    <label class="fl">Center label (leave blank for none)<input id="fCenter" value="${esc(m.center)}" maxlength="14"></label>`;
-  const orig = prefs.layout === 'original' || !window.CN_LAYOUTS;
-  const pickL = window.CN_LAYOUTS ? `<label class="lpick">Layout<select id="layoutPick">${window.CN_LAYOUTS.list.map(([k, t]) => `<option value="${k}"${prefs.layout === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '';
+    <label class="fl">Center label (leave blank for none)<input id="fCenter" value="${esc(m.center)}" maxlength="14"></label>${gridBtn}`;
+  const orig = !window.CN_LAYOUTS;
+  const pickL = window.CN_LAYOUTS ? `<label class="lpick">Layout<select id="layoutPick">${window.CN_LAYOUTS.list.map(([k, t]) => `<option value="${k}"${prefs.layout2 === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '';
   const tg = pickL + (m === SAMPLE ? `<div class="toggles">${orig ? `<button class="tgl" data-pref="theme" aria-pressed="${!!prefs.theme}">Color by theme</button>` : ''}<button class="tgl" data-pref="later" aria-pressed="${!!prefs.later}">Show later items</button></div>
     ${prefs.theme || !orig ? `<div class="legend">${FL.themes.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : ''}` : '');
-  return `<h1 class="lm-title">${esc(m.title)}</h1><p class="muted">${m.areas.length} areas, ${m.links.length} connections. ${focus ? 'Tap a label to open it.' : 'Tap any area to see what is inside and what it affects.'}</p>${tg}`;
+  return `<h1 class="lm-title">${esc(m.title)}</h1><p class="muted">${m.areas.length} areas, ${m.links.length} connections. ${focus ? 'Tap a label to open it.' : 'Tap any area to see what is inside and what it affects.'}</p>${gridBtn}${tg}`;
 }
 function wireHead(m) {
   const $ = id => document.getElementById(id);
@@ -329,7 +350,7 @@ function wire() {
   const m = cur, $ = id => document.getElementById(id), q = s => main.querySelectorAll(s);
   q('[data-pick]').forEach(b => b.onclick = () => pick(b.dataset.pick));
   wireSvg();
-  if ($('layoutPick')) $('layoutPick').onchange = e => { prefs.layout = e.target.value; put('cn-prefs-v1', prefs); viewMap(); };
+  if ($('layoutPick')) $('layoutPick').onchange = e => { prefs.layout2 = e.target.value; put('cn-prefs-v1', prefs); viewMap(); };
   q('[data-step]').forEach(b => b.onclick = () => { const i = m.areas.findIndex(a => a.id === sel), n = m.areas.length; pick(m.areas[(i + +b.dataset.step + n) % n].id); });
   if ($('lmCanvas')) wireZoom($('lmCanvas'));
   if ($('zoomIn')) $('zoomIn').onclick = () => setFocus({ path: [], item: null }, 'lmMap');
@@ -637,8 +658,10 @@ function viewSearch() {
 function viewMaps() {
   tabs('maps');
   main.innerHTML = `<header class="top">${brand}</header>
-  <section class="page-h"><h1 class="lm-title">My ecosystem</h1><p class="muted">Map how the parts of your own life connect. Everything stays on this phone.</p></section>
-  <p class="mono lab">Start a new map</p>
+  <section class="page-h"><h1 class="lm-title">My ecosystem</h1><p class="muted">This is how to build your own ecosystem:</p>
+    <ol class="howto"><li><b>Add the areas of your life,</b> like Health, Work or Family.</li><li><b>List what is inside</b> each area.</li><li><b>Connect the areas</b> that affect each other on the connection grid.</li></ol>
+    <p class="muted small">Everything stays on this phone.</p></section>
+  <p class="mono lab">Start a new ecosystem</p>
   <div class="starts"><button class="start pink" id="newBlank"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg><span><b>Build your own ecosystem</b>Start blank and add what matters in your life</span></button>
     <button class="start" id="newCopy"><img src="icon.svg" alt="" width="34" height="34"><span><b>Start from the Wheelchair Ecosystem</b>Keep what fits, cut the rest</span></button></div>
   <p class="mono lab">Your ecosystems</p>
@@ -668,6 +691,79 @@ function exportMap(m) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
+/* ---------- connection grid: every area across and down; tap where two meet to connect them ---------- */
+function viewGrid(m) {
+  const isS = m === SAMPLE, back = isS ? '#/map' : '#/m/' + encodeURIComponent(m.id);
+  tabs(isS ? 'map' : 'maps');
+  const ord = isS && FL.themes.length ? [...FL.themes.flatMap(t => t[2]).filter(id => m.areas.some(a => a.id === id)), ...m.areas.map(a => a.id).filter(id => !THEME_OF[id])] : m.areas.map(a => a.id);
+  const B = byId(m), col = id => (isS && THEME_OF[id] ? THEME_OF[id].c : '#6F8CFF'), grp = id => isS && THEME_OF[id] ? THEME_OF[id].n : '';
+  const has = () => new Set(m.links.map(l => lk(l[0], l[1])));
+  let pair = null;
+  const intro = isS
+    ? `<p class="muted">Creator mode. Changes save on this phone right away. To publish them for everyone, download the new <b>data.js</b> and upload it to GitHub.</p>`
+    : `<p class="muted">This is how to connect your ecosystem: find two areas that affect each other, then tap the square where their row and column meet. Tap a filled square to add why they connect, or to remove it.</p>`;
+  main.innerHTML = `<header class="top"><a href="${back}" class="back">‹ ${esc(m.title)}</a></header>
+  <section class="page-h"><h1 class="lm-title">Connection grid</h1>${intro}
+    <p class="mono" id="cgCount"></p></section>
+  <div class="cg-wrap" id="cgWrap"><table class="cg"><thead><tr><th class="cg-corner"><span>Tap a square to connect</span></th>${ord.map(id => `<th class="cg-col" data-c="${esc(id)}" scope="col"><span style="border-color:${col(id)}">${esc(B[id].t)}</span></th>`).join('')}</tr></thead>
+  <tbody>${ord.map(a => `<tr><th class="cg-row" data-r="${esc(a)}" scope="row" style="border-color:${col(a)}">${esc(B[a].t)}</th>${ord.map(b => a === b ? '<td class="cg-self"></td>' : `<td><button class="cg-cell${grp(a) && grp(a) === grp(b) ? ' same' : ''}" data-a="${esc(a)}" data-b="${esc(b)}" aria-label="${esc(B[a].t)} and ${esc(B[b].t)}"></button></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  ${isS ? `<div class="card cg-tools"><p class="mono lab">Publish your changes</p><p id="cgChanges" class="muted"></p>
+    <button class="btn pink block" id="cgDownload">Download data.js</button>
+    <p class="muted small">Upload it to GitHub in place of the old data.js. Please also send me the file before the next content update so your connections are kept.</p>
+    <button class="btn block" id="cgReset">Undo all my changes</button></div>` : ''}
+  <div class="cg-sheet" id="cgSheet" hidden></div>`;
+  const $ = id => document.getElementById(id);
+  const persist = () => { if (isS) saveCreatorDiff(); else save(); };
+  function refresh() {
+    const H = has();
+    main.querySelectorAll('.cg-cell').forEach(c => {
+      const on = H.has(lk(c.dataset.a, c.dataset.b)), pk = pair && lk(c.dataset.a, c.dataset.b) === lk(pair[0], pair[1]);
+      c.classList.toggle('on', on); c.classList.toggle('pick', !!pk); c.style.background = on && !pk ? col(c.dataset.a) : '';
+      c.setAttribute('aria-pressed', on); c.setAttribute('aria-label', `${B[c.dataset.a].t} and ${B[c.dataset.b].t}: ${on ? 'connected' : 'not connected'}`);
+    });
+    main.querySelectorAll('[data-r]').forEach(t => t.classList.toggle('hl', !!pair && pair.includes(t.dataset.r)));
+    main.querySelectorAll('[data-c]').forEach(t => t.classList.toggle('hl', !!pair && pair.includes(t.dataset.c)));
+    $('cgCount').textContent = `${m.links.length} connections between ${m.areas.length} areas`;
+    if (isS) { const n = creatorChanges(); $('cgChanges').textContent = n ? `${n} change${n === 1 ? '' : 's'} from the published version.` : 'No changes yet.'; }
+  }
+  function sheet() {
+    const sh = $('cgSheet');
+    if (!pair) { sh.hidden = true; refresh(); return; }
+    const l = m.links.find(x => lk(x[0], x[1]) === lk(pair[0], pair[1]));
+    sh.hidden = false;
+    sh.innerHTML = `<p class="cg-pair"><b>${esc(B[pair[0]].t)}</b> ↔ <b>${esc(B[pair[1]].t)}</b> <span class="mono">connected</span></p>
+      <label class="fl">Why they connect (optional)<textarea id="cgWhy" rows="2" placeholder="For example: pain makes it harder to work full days">${esc(l ? l[2] : '')}</textarea></label>
+      <div class="row2"><button class="btn danger" id="cgRemove">Remove connection</button><button class="btn pink" id="cgDone">Done</button></div>`;
+    $('cgWhy').oninput = e => { const x = m.links.find(y => lk(y[0], y[1]) === lk(pair[0], pair[1])); if (x) { x[2] = e.target.value; persist(); } };
+    $('cgRemove').onclick = () => { m.links = m.links.filter(y => lk(y[0], y[1]) !== lk(pair[0], pair[1])); persist(); toast('Connection removed'); pair = null; sheet(); };
+    $('cgDone').onclick = () => { pair = null; sheet(); };
+    refresh();
+  }
+  main.querySelectorAll('.cg-cell').forEach(c => c.onclick = () => {
+    const a = c.dataset.a, b = c.dataset.b;
+    if (!has().has(lk(a, b))) { m.links.push([a, b, '']); persist(); toast('Connected'); }
+    pair = [a, b]; sheet();
+  });
+  if (isS) {
+    $('cgDownload').onclick = () => {
+      const txt = '/* Built from eco.py, then edited in creator mode. Items: {t, x?, s?}. Links: [a, b, why]. */\nwindow.CN_SAMPLES = ' + JSON.stringify(window.CN_SAMPLES, null, 1) + ';\n';
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/javascript' })); a.download = 'data.js';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    };
+    $('cgReset').onclick = () => confirmBox('Undo every connection change you made and go back to the published Wheelchair Ecosystem?', 'Undo all', () => { SAMPLE.links = PUB.map(l => l.slice()); saveCreatorDiff(); pair = null; viewGrid(SAMPLE); });
+  }
+  refresh();
+}
+function viewCreator() {
+  tabs('map');
+  main.innerHTML = `<header class="top">${brand}</header><section class="page-h"><h1 class="lm-title">Creator mode</h1>
+    <p class="muted">For the app's creator only. When it is on, the Wheelchair Ecosystem map shows an <b>Edit connections</b> button that opens the connection grid.</p></section>
+    <div class="card"><p>Creator mode is <b class="${creator ? 'pk' : ''}">${creator ? 'on' : 'off'}</b> on this phone.</p>
+    <button class="btn ${creator ? '' : 'pink '}block" id="crToggle">${creator ? 'Turn creator mode off' : 'Turn creator mode on'}</button>
+    ${creator ? '<a class="btn pink block" href="#/grid/' + encodeURIComponent(SAMPLE.id) + '">Open the connection grid</a>' : ''}</div>`;
+  document.getElementById('crToggle').onclick = () => { creator = !creator; try { localStorage.setItem('cn-creator-v1', JSON.stringify(creator)); } catch (e) {} viewCreator(); };
+}
+
 /* ---------- dialogs (no browser alerts) ---------- */
 function confirmBox(msg, yesLabel, yes) {
   const d = document.createElement('div'); d.className = 'dlg';
@@ -695,6 +791,8 @@ function route() {
   else if (h === '/safety') viewSafety();
   else if (h === '/card') viewCard();
   else if (h === '/search') viewSearch();
+  else if (h === '/creator') viewCreator();
+  else if ((m = h.match(/^\/grid\/(.+)$/)) && getMap(decodeURIComponent(m[1])) && (getMap(decodeURIComponent(m[1])) !== SAMPLE || creator)) { cur = getMap(decodeURIComponent(m[1])); viewGrid(cur); }
   else if (h === '/maps') { last = 'maps'; cur = null; viewMaps(); }
   else if (h === '/map') openSample(last === 'sample' ? sel : null, last === 'sample' ? focus : null);
   else if ((m = h.match(/^\/map\/([\w-]+)$/))) openSample(m[1], null);
